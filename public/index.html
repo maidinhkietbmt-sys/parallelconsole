@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Parallel AI Console</title>
+  <link rel="stylesheet" href="/xterm.css">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/xterm.js"></script>
+  <script defer src="/fit.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">›_</span><span>Parallel AI Console</span></div>
+    <span id="connection" class="connection"><i></i>Đang kết nối</span>
+  </header>
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="sidebar-heading"><span>HỒ SƠ</span><button class="icon-button" id="sidebar-add" type="button" aria-label="Thêm hồ sơ">+</button></div>
+      <div id="profile-list"></div>
+      <div class="sidebar-footer"><span aria-hidden="true">⌁</span> Máy cục bộ</div>
+    </aside>
+    <main>
+      <div class="page-heading">
+        <div>
+          <h1>Phiên terminal</h1>
+          <p id="summary">Đang tải hồ sơ…</p>
+        </div>
+        <div class="page-actions">
+          <button class="button button-secondary" id="demo" type="button">Chạy demo</button>
+          <button class="button button-primary" id="add" type="button"><span aria-hidden="true">+</span> Thêm hồ sơ</button>
+        </div>
+      </div>
+      <div id="notice" class="notice" role="status" hidden></div>
+      <section id="empty" class="empty" hidden>
+        <div class="empty-icon" aria-hidden="true"><span>›_</span><span></span><span></span></div>
+        <h2>Chưa có hồ sơ</h2>
+        <p>Thêm tài khoản Codex để mở terminal riêng cho từng dự án, hoặc chạy ba phiên demo cùng lúc.</p>
+      </section>
+      <div id="grid" class="grid"></div>
+    </main>
+  </div>
+
+  <dialog id="editor">
+    <form id="profile-form">
+      <div class="dialog-heading">
+        <h2 id="editor-title">Thêm hồ sơ Codex</h2>
+        <button class="icon-button" id="close-editor" type="button" aria-label="Đóng">×</button>
+      </div>
+      <label>Tên hồ sơ
+        <input required maxlength="48" name="name" placeholder="Codex dự án A">
+      </label>
+      <label>Thư mục làm việc
+        <input required maxlength="4096" name="cwd" placeholder="/home/ban/du-an" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="hint">Dùng đường dẫn tuyệt đối trên máy chạy ứng dụng.</p>
+      <p id="form-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button button-secondary" id="cancel-editor" type="button">Hủy</button>
+        <button class="button button-primary" type="submit">Lưu hồ sơ</button>
+      </div>
+    </form>
+  </dialog>
+
+  <template id="card-template">
+    <article class="card">
+      <header class="card-header">
+        <span class="card-icon" aria-hidden="true">›_</span>
+        <div class="card-details"><h2></h2><p class="directory"></p></div>
+        <span class="badge"><i></i><span></span></span>
+        <button class="icon-button expand" type="button" aria-label="Toàn màn hình" title="Toàn màn hình">⛶</button>
+      </header>
+      <div class="terminal-area">
+        <div class="terminal"></div>
+        <div class="terminal-empty"><span aria-hidden="true">›_</span><p></p></div>
+      </div>
+      <footer class="card-footer">
+        <span class="provider"></span>
+        <div class="controls">
+          <button class="button mini button-secondary stop" type="button">Dừng</button>
+          <button class="button mini button-secondary login" type="button">Đăng nhập</button>
+          <button class="button mini button-primary run" type="button">Mở Codex</button>
+          <details class="menu">
+            <summary class="icon-button" aria-label="Tùy chọn hồ sơ">···</summary>
+            <div class="menu-items">
+              <button type="button" data-action="device">Đăng nhập bằng mã</button>
+              <button type="button" data-action="status">Kiểm tra đăng nhập</button>
+              <button type="button" data-action="logout">Đăng xuất</button>
+              <button type="button" data-action="edit">Chỉnh sửa hồ sơ</button>
+              <button type="button" data-action="remove">Gỡ hồ sơ</button>
+            </div>
+          </details>
+        </div>
+      </footer>
+    </article>
+  </template>
+</body>
+</html>
