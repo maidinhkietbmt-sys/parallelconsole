@@ -1,4 +1,12 @@
 node_modules/
-.env*
-**/auth.json
 *.log
+logs/
+.parallel-ai-console/
+state.json
+profiles.json
+profiles.backup-*.json
+migration-report-*.json
+connections/
+codex/
+.env
+.env.*

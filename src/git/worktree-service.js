@@ -1,0 +1,91 @@
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
+import { git, GitError } from './git-service.js';
+
+export const WORKTREE_DIR = join('.parallel-ai-console', 'worktrees');
+const SLUG_MAX = 40;
+
+export function slugify(title) {
+  const slug = String(title)
+    .normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, SLUG_MAX)
+    .replace(/-+$/g, '');
+  return slug || 'task';
+}
+
+export function shortId(id) {
+  return String(id).replace(/[^a-z0-9]/gi, '').slice(0, 4).toLowerCase() || '0000';
+}
+
+export function branchName(title, sessionId) {
+  return `pac/${slugify(title)}/${shortId(sessionId)}`;
+}
+
+export function worktreeBase(workspaceRoot) {
+  return resolve(workspaceRoot, WORKTREE_DIR);
+}
+
+/** True only if target is strictly below base after resolution. */
+export function isContained(base, target) {
+  const rel = relative(resolve(base), resolve(target));
+  return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel) && !rel.split(sep).includes('..');
+}
+
+export function worktreePath(workspaceRoot, sessionId) {
+  const base = worktreeBase(workspaceRoot);
+  const target = resolve(base, `session-${shortId(sessionId)}-${String(sessionId).replace(/[^A-Za-z0-9-]/g, '').slice(0, 36)}`);
+  if (!isContained(base, target)) throw new GitError('Worktree path escapes the approved base directory.', 'PATH_ESCAPE');
+  return target;
+}
+
+export function plan(workspaceRoot, title, sessionId) {
+  return { sessionId, branchName: branchName(title, sessionId), worktreePath: worktreePath(workspaceRoot, sessionId) };
+}
+
+function ensureExcluded(workspaceRoot) {
+  try {
+    const exclude = join(workspaceRoot, '.git', 'info', 'exclude');
+    if (!existsSync(join(workspaceRoot, '.git'))) return;
+    const current = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
+    if (!current.includes('/.parallel-ai-console/')) {
+      mkdirSync(dirname(exclude), { recursive: true });
+      appendFileSync(exclude, `${current.endsWith('\n') || !current ? '' : '\n'}/.parallel-ai-console/\n`);
+    }
+  } catch { /* best effort; worktrees still work */ }
+}
+
+export async function createWorktree(workspaceRoot, { branchName: branch, worktreePath: target, baseRef }) {
+  const base = worktreeBase(workspaceRoot);
+  if (!isContained(base, target)) throw new GitError('Worktree path escapes the approved base directory.', 'PATH_ESCAPE');
+  if (existsSync(target)) throw new GitError('Worktree directory already exists.', 'WORKTREE_EXISTS');
+  if (baseRef && !/^[\w./-]{1,200}$/.test(baseRef)) throw new GitError('Invalid starting ref.', 'INVALID_REF');
+  mkdirSync(base, { recursive: true });
+  // Re-check through symlinks after the base exists.
+  if (!isContained(realpathSync(base), join(realpathSync(base), relative(base, target)))) throw new GitError('Worktree base resolves outside the workspace.', 'PATH_ESCAPE');
+  ensureExcluded(workspaceRoot);
+  await git(workspaceRoot, ['check-ref-format', '--branch', branch]);
+  await git(workspaceRoot, ['worktree', 'add', '-b', branch, '--', target, ...(baseRef ? [baseRef] : [])]);
+  return target;
+}
+
+export async function removeWorktree(workspaceRoot, target, { force = false } = {}) {
+  const base = worktreeBase(workspaceRoot);
+  if (!isContained(base, target)) throw new GitError('Refusing to remove a path outside the worktree base.', 'PATH_ESCAPE');
+  await git(workspaceRoot, ['worktree', 'remove', ...(force ? ['--force'] : []), '--', target]);
+}
+
+export async function listWorktrees(workspaceRoot) {
+  const out = await git(workspaceRoot, ['worktree', 'list', '--porcelain']);
+  return out.split('\n\n').filter(Boolean).map(block => {
+    const lines = Object.fromEntries(block.split('\n').map(line => [line.split(' ')[0], line.slice(line.indexOf(' ') + 1)]));
+    return { path: lines.worktree, branch: lines.branch?.replace('refs/heads/', '') ?? null };
+  });
+}
+
+export async function pruneWorktrees(workspaceRoot) {
+  await git(workspaceRoot, ['worktree', 'prune']);
+}
