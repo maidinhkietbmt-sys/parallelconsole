@@ -12,7 +12,8 @@ export const ui = {
   inspector: null, // { sessionId, tab }
   selected: new Set(),
   collapsed: new Set(load('collapsed', [])),
-  filters: load('filters', { provider: '', task: '', state: '', workspace: '' }),
+  filters: { q: '', ...load('filters', { provider: '', task: '', state: '', workspace: '' }) },
+  notify: load('notify', false), // desktop notification when a session finishes
   cols: load('cols', 2),
   tall: load('tall', false),
   theme: load('theme', 'black'),

@@ -6,10 +6,24 @@ import { ACTIVE, chip, elapsed, h, modKey, providerMark, ROLE_LABEL, shortPath, 
 
 const run = (promise, ok) => promise.then(r => { if (ok) toast(ok); return r; }).catch(error => { toast(error.message, 'error'); });
 
-export function visibleSessions() {
+/** Cards that just finished get a short highlight (set by the notifier in app.js). */
+const recentlyFinished = new Map(); // sessionId -> { ok, at }
+export function markFinished(id, ok) { recentlyFinished.set(id, { ok, at: Date.now() }); }
+
+function searchText(s) {
+  const c = byId('connections', s.connectionId);
+  const t = byId('tasks', s.taskId);
+  return [c?.name, c?.accountLabel, t?.title, ...(t?.labels ?? []), s.name, ROLE_LABEL[s.role], s.branchName, s.git?.branch, s.worktreePath]
+    .filter(Boolean).join(' ').toLowerCase();
+}
+
+export function visibleSessions({ ignoreState = false } = {}) {
   const f = ui.filters;
+  const words = (f.q || '').toLowerCase().split(/\s+/).filter(Boolean);
   return state.sessions.filter(s => {
     if (s.archived && !ui.showArchived) return false;
+    if (words.length) { const text = searchText(s); if (!words.every(w => text.includes(w))) return false; }
+    if (ignoreState) return !(f.provider && providerOf(s.connectionId) !== f.provider) && !(f.task && s.taskId !== f.task) && !(f.workspace && s.workspaceId !== f.workspace);
     if (f.provider && providerOf(s.connectionId) !== f.provider) return false;
     if (f.task && s.taskId !== f.task) return false;
     if (f.workspace && s.workspaceId !== f.workspace) return false;
@@ -35,6 +49,11 @@ function toolbar() {
   const tasks = state.tasks.filter(t => !t.archived || ui.showArchived);
   const selected = [...ui.selected].map(id => byId('sessions', id)).filter(Boolean);
   return h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Bộ lọc và bố cục' },
+    h('input', {
+      type: 'search', id: 'session-search', placeholder: 'Tìm phiên, task, nhánh…  ( / )', 'aria-label': 'Tìm phiên', value: ui.filters.q || '', spellcheck: 'false',
+      oninput: e => { ui.filters.q = e.target.value; persist('filters'); changed(); },
+      onkeydown: e => { if (e.key === 'Escape' && e.target.value) { e.stopPropagation(); ui.filters.q = ''; persist('filters'); changed(); } },
+    }),
     select('Lọc provider', 'provider', [['', 'Mọi provider'], ...state.providers.map(p => [p.id, p.displayName])]),
     select('Lọc task', 'task', [['', 'Mọi task'], ...tasks.map(t => [t.id, t.title])]),
     select('Lọc trạng thái', 'state', [['', 'Mọi trạng thái'], ['active', 'Đang hoạt động'], ...Object.entries(STATE_LABEL)]),
@@ -61,6 +80,9 @@ function sessionCard(s) {
   const workspace = byId('workspaces', s.workspaceId);
   const provider = connection?.provider ?? 'demo';
   const active = ACTIVE.has(s.state);
+  const flash = recentlyFinished.get(s.id);
+  if (flash && Date.now() - flash.at > 1600) recentlyFinished.delete(s.id);
+  const flashClass = flash && Date.now() - flash.at <= 1600 ? (flash.ok ? ' just-finished' : ' just-failed') : '';
   const termWrap = h('div', { class: `term-wrap${ui.tall ? ' tall' : ''}` });
   const termHost = h('div', { class: 'term-host-slot', style: 'height:100%' });
   termWrap.append(termHost);
@@ -72,7 +94,7 @@ function sessionCard(s) {
       h('button', { class: 'button small button-primary', type: 'button', disabled: !connection, onclick: () => startSession(s.id) }, s.state === 'draft' ? '▶ Bắt đầu' : '↻ Chạy lại')));
   }
   const card = h('article', {
-    class: `card ${provider}${ui.selected.has(s.id) ? ' selected' : ''}${ui.inspector?.sessionId === s.id ? ' focused' : ''}`,
+    class: `card ${provider}${ui.selected.has(s.id) ? ' selected' : ''}${ui.inspector?.sessionId === s.id ? ' focused' : ''}${flashClass}`,
     'aria-label': `${connection?.name ?? 'Kết nối đã gỡ'} — ${task?.title ?? ''}`, dataset: { session: s.id },
   },
   h('div', { class: 'card-head' },
@@ -168,8 +190,29 @@ export function renderDashboard(main, { onNewConnection, onNewTask, onDemo }) {
           h('button', { class: 'button small button-secondary', type: 'button', onclick: () => openBroadcast(list.filter(s => s.state === 'running').map(s => s.id), taskId) }, '⇶ Phát lệnh cho nhóm')),
         collapsed ? null : grid(list.map(sessionCard)));
     });
-  main.replaceChildren(head, toolbar(), ...(sections.length ? sections : [h('p', { class: 'hint', text: 'Không có phiên nào khớp bộ lọc.' })]));
+  // The view is rebuilt on every change; keep the caret in the search box while typing.
+  const search = document.activeElement?.id === 'session-search' ? document.activeElement : null;
+  const caret = search ? [search.selectionStart, search.selectionEnd] : null;
+  main.replaceChildren(head, statStrip(), toolbar(), ...(sections.length ? sections : [h('p', { class: 'hint', text: 'Không có phiên nào khớp bộ lọc.' })]));
+  if (caret) { const next = main.querySelector('#session-search'); next?.focus({ preventScroll: true }); next?.setSelectionRange(...caret); }
   for (const card of main.querySelectorAll('.card')) card._mountTerminal?.();
+}
+
+/** Counts by outcome; each tile toggles the state filter. */
+function statStrip() {
+  const pool = visibleSessions({ ignoreState: true });
+  const tiles = [
+    ['', 'Tất cả', pool.length],
+    ['active', 'Đang chạy', pool.filter(s => ACTIVE.has(s.state)).length, 'running'],
+    ['failed', 'Lỗi', pool.filter(s => s.state === 'failed').length, 'failed'],
+    ['exited', 'Hoàn tất', pool.filter(s => s.state === 'exited').length, 'exited'],
+    ['draft', 'Chưa chạy', pool.filter(s => s.state === 'draft').length],
+  ];
+  return h('div', { class: 'stats', role: 'group', 'aria-label': 'Thống kê phiên' }, tiles.map(([value, label, count, tone]) => h('button', {
+    type: 'button', class: `stat${tone ? ` ${tone}` : ''}${ui.filters.state === value ? ' on' : ''}`, 'aria-pressed': String(ui.filters.state === value),
+    title: value ? `Chỉ hiện: ${label}` : 'Bỏ lọc trạng thái',
+    onclick: () => { ui.filters.state = ui.filters.state === value ? '' : value; persist('filters'); changed(); },
+  }, h('b', { text: String(count) }), label)));
 }
 
 export function tickElapsed() {

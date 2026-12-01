@@ -16,7 +16,9 @@ Parallel AI Console is a local-first browser dashboard that launches, observes, 
 - **Live terminals**: xterm.js terminals with output replay after a browser reload, a persistent per-session log, and logs you can download.
 - **Inspector**: Overview, Changes (Git status, changed files, file-level diff), Coordination (notes and handoffs) and Log.
 - **Reviewed coordination**: broadcast and handoff always show the targets and the final text before anything is written to a terminal. Agents never read each other's terminals.
-- **Command palette** (`Ctrl/Cmd+K`), layouts with 1 to 4 columns, filters, and black or slate themes.
+- **Patch export**: download a session's whole change set (including new files) as a `.patch` for `git apply`, or write it to a read-only file and hand it to a reviewer session in one step.
+- **Finish notifications**: a toast and card highlight when a session ends on its own, plus optional desktop notifications. The tab title shows the running count.
+- **Command palette** (`Ctrl/Cmd+K`), search (`/`), status tiles that double as filters, layouts with 1 to 4 columns, and system, black, slate or light themes.
 
 ## Requirements
 
@@ -36,9 +38,11 @@ If `node-pty` has to compile, install Python 3, `make` and a C/C++ toolchain. Wi
 
 ```bash
 npm ci
-npm start
-# open http://127.0.0.1:4173 and click "Chạy demo" (Run demo)
+npm run start:open   # or: npm start, then open the printed link
+# click "Chạy demo" (Run demo)
 ```
+
+`npm start` prints a link of the form `http://127.0.0.1:4173/?token=…`. Open that link once; the browser then keeps an HttpOnly cookie, so `http://127.0.0.1:4173` works afterwards. The token is stored in `access-token` in the data directory and stays the same across restarts. Delete that file to issue a new one.
 
 This starts four demo terminals. Type into them, broadcast a message, reload the tab, stop sessions and restart them.
 
@@ -88,6 +92,8 @@ worktree  <workspace>/.parallel-ai-console/worktrees/session-<id>
 - The repository needs at least one commit. You can optionally give a starting ref.
 - The dashboard never commits, merges, pushes or opens pull requests. Review the **Changes** tab, then work in the worktree folder yourself.
 - Removing a session keeps its branch and worktree by default. Removing the worktree needs a confirmation that shows the absolute path, the branch and whether there are uncommitted changes.
+- **Changes → ⤓ Tải .patch** downloads tracked changes against `HEAD` plus untracked files as one patch (limit 20 MB). **Xuất patch cho reviewer…** writes the same patch to `exports/` in the data directory as a read-only file, then opens the reviewed handoff dialog with its path filled in.
+- The background status poll runs with `GIT_OPTIONAL_LOCKS=0`, so it never holds `index.lock` while an agent commits.
 
 ## Local data
 
@@ -99,6 +105,9 @@ All metadata lives in `~/.parallel-ai-console/`. You can change this with `PARAL
 | `connections/<id>/` | per-connection provider config directory, written by the CLI |
 | `codex/<id>/` | v0.1 Codex homes, kept for migrated profiles |
 | `logs/<session>.log` | per-session terminal log, 5 MB cap per session |
+| `access-token` | dashboard access token (mode 0600) |
+| `exports/*.patch` | read-only patches exported for reviewers |
+| `state.corrupt-*.json` | an unreadable `state.json`, set aside so the app can still start |
 | `profiles.backup-*.json` | backup made before migrating v0.1 profiles |
 
 Writes are atomic: the app writes a temporary file, then renames it. Files are created with mode 0600 and directories with 0700 where the OS supports it. The app has no API that lists or reads config directories.
@@ -112,12 +121,15 @@ Writes are atomic: the app writes a temporary file, then renames it. Files are c
 | `PORT` | HTTP port (default 4173) |
 | `PARALLEL_AI_DATA` | data directory |
 | `PARALLEL_AI_CODEX`, `PARALLEL_AI_CLAUDE`, `PARALLEL_AI_ANTIGRAVITY` | executable path overrides |
+| `PARALLEL_AI_AUTH` | `off` turns the access token off (not recommended on shared machines) |
+| `PARALLEL_AI_OPEN` | `1` opens the browser on start, same as `--open` |
 
 ## Keyboard shortcuts
 
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl/Cmd+K` | Command palette |
+| `/` | Search sessions on the dashboard (`Esc` clears) |
 | `Ctrl/Cmd+Alt+N` | New task (most browsers reserve plain `Ctrl+N`) |
 | `Ctrl/Cmd+Shift+Alt+N` | New connection |
 | `Ctrl/Cmd+Enter` | Send the prompt in the open dialog, or open "send prompt" for the focused session |
@@ -137,6 +149,9 @@ Writes are atomic: the app writes a temporary file, then renames it. Files are c
 ## Security model
 
 - The server listens only on `127.0.0.1`. HTTP `Host` and WebSocket `Origin` are checked, and unknown paths and methods are rejected.
+- Every HTTP request and the WebSocket need the access token cookie (`HttpOnly`, `SameSite=Strict`). The Origin check stops other websites; the token also stops other local processes and other users of the same machine, which can send any `Origin` header they like.
+- Text sent by broadcast, handoff or "send prompt" has control characters and bracketed-paste markers removed, so a pasted `Ctrl+C` or escape sequence cannot interrupt or steer a session.
+- Model names are checked so a value such as `--dangerously-skip-permissions` cannot become an extra CLI flag.
 - Responses use `Cache-Control: no-store`, a strict CSP, `nosniff` and `no-referrer`.
 - Every WebSocket message uses a versioned envelope (`{ version: 1, type, requestId, payload }`) and is checked against a schema with unknown fields rejected. Error replies carry a code and a message only. They never include stack traces or environment values.
 - Providers return `{ executable, args, env }`, which are passed straight to `node-pty` with no shell. The only exception is a Windows `.cmd` shim, which runs through `cmd.exe` and only with arguments that contain no metacharacters.
@@ -159,7 +174,7 @@ browser (public/js/*)  ──WebSocket v1──▶  src/websocket/handlers.js
 
 ```bash
 npm run dev      # restart on change
-npm test         # node --test (18 tests, includes 4 concurrent demo sessions and real git worktrees)
+npm test         # node --test (24 tests, includes 4 concurrent demo sessions, real git worktrees, access token and patch export)
 npm run lint     # eslint, correctness rules only
 npm run check    # lint + test
 ```
@@ -172,7 +187,6 @@ Tests never run real logins. They use the demo provider and temporary Git reposi
 - `waiting_input` state, once a CLI offers a reliable explicit signal.
 - Verify account isolation for Codex and Antigravity against their official CLI behavior.
 - A full-screen session route for mobile. Today the mobile view shows stacked cards, and each card can go fullscreen.
-- An option to export a diff as a read-only file for reviewer sessions.
 
 Contributions are welcome. Keep provider-specific code inside `src/providers/*`, add tests for new commands, and run `npm run check`.
 
@@ -182,7 +196,14 @@ Contributions are welcome. Keep provider-specific code inside `src/providers/*`,
 
 Parallel AI Console là dashboard chạy trên máy của bạn để mở và theo dõi nhiều phiên Codex, Claude Code và Antigravity song song. Mỗi phiên có thể chạy trong một Git worktree riêng.
 
-**Chạy nhanh:** `npm ci`, rồi `npm start`, rồi mở http://127.0.0.1:4173 và bấm **Chạy demo**.
+**Chạy nhanh:** `npm ci`, rồi `npm run start:open` (trình duyệt tự mở), rồi bấm **Chạy demo**. Nếu dùng `npm start`, hãy mở đường dẫn có `?token=…` được in ra. Chỉ cần mở một lần, sau đó trình duyệt nhớ token bằng cookie.
+
+**Mới ở v0.3:**
+- Token truy cập: tiến trình khác hay người dùng khác trên cùng máy không điều khiển được terminal của bạn. Tắt bằng `PARALLEL_AI_AUTH=off`.
+- Tab **Thay đổi** có **⤓ Tải .patch** và **Xuất patch cho reviewer…**. Nút thứ hai ghi patch ra file chỉ-đọc rồi mở hộp thoại bàn giao.
+- Thông báo khi phiên kết thúc hoặc lỗi. Có thể bật thêm thông báo hệ thống trong **Cài đặt**.
+- Tìm phiên bằng phím `/`. Các ô thống kê (đang chạy, lỗi, hoàn tất) cũng là bộ lọc.
+- Thêm giao diện **Sáng** và **Theo hệ thống**.
 
 **Cách dùng:**
 1. Vào **Kết nối mới**, chọn provider, rồi bấm **Lưu và đăng nhập**. Terminal sẽ chạy lệnh đăng nhập chính thức của CLI.

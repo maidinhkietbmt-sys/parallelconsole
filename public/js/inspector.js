@@ -125,10 +125,25 @@ function changes(body, s) {
     }, h('span', { class: 'st', text: f.status }), h('span', { text: f.path })))) : h('p', { class: 'hint', text: 'Không có thay đổi.' }),
     entry.selected ? h('section', {}, h('h3', { text: entry.selected }), entry.diff === null ? h('p', { class: 'hint', text: 'Đang tải diff…' }) : renderDiff(entry.diff)) : null,
     h('p', { class: 'hint', text: 'Dashboard không tự commit, merge hay push. Hãy tự quyết định trong thư mục worktree.' }),
+    st.files.length ? h('div', { class: 'actions' },
+      h('a', { class: 'button small button-secondary', href: `/diff/${s.id}.patch`, download: '', title: 'Toàn bộ thay đổi (kể cả file mới) thành một file .patch dùng được với git apply' }, '⤓ Tải .patch'),
+      h('button', { class: 'button small button-secondary', type: 'button', title: 'Ghi patch ra file chỉ-đọc rồi soạn bàn giao cho phiên reviewer', onclick: () => exportForReviewer(s) }, 'Xuất patch cho reviewer…')) : null,
     st.files.length ? h('button', { class: 'button small button-secondary', type: 'button', onclick: () => {
       const summary = `Thay đổi của ${byId('connections', s.connectionId)?.name} trên nhánh ${st.branch}:\n${st.files.map(f => `- ${f.status} ${f.path}`).join('\n')}\n${st.shortStat}\n\nWorktree: ${s.worktreePath ?? ''}\nHãy review các thay đổi này.`;
       noteEditor(s, { kind: 'handoff', title: `Bàn giao từ ${byId('connections', s.connectionId)?.name}`, body: summary, sourceSessionId: s.id });
     } }, 'Tạo ghi chú bàn giao từ diff') : null);
+}
+
+/** Write a read-only patch file, then open the reviewed handoff dialog pointing a reviewer at it. */
+async function exportForReviewer(s) {
+  try {
+    const r = await api.request('session.exportDiff', { sessionId: s.id });
+    const author = byId('connections', s.connectionId)?.name ?? 'phiên';
+    handoff(s.taskId, {
+      title: `Review the patch from ${author}`,
+      body: `Patch file (read-only): ${r.path}\nBranch: ${r.branch ?? '-'}\nFiles changed: ${r.files}\n\nRead the patch and review it. Report bugs, risks and missing tests with file and line references. Do not edit the patch file.`,
+    }, s.id);
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 function coordination(body, s) {
@@ -173,10 +188,10 @@ function noteEditor(s, note) {
 }
 
 /** Handoff: user picks a running destination and edits the complete final prompt before it is sent. */
-function handoff(taskId, note) {
-  const running = state.sessions.filter(x => x.state === 'running' && x.runId);
+function handoff(taskId, note, excludeSessionId = null) {
+  const running = state.sessions.filter(x => x.state === 'running' && x.runId && x.id !== excludeSessionId);
   if (!running.length) { toast('Không có phiên nào đang chạy để nhận.', 'error'); return; }
-  let target = running.find(x => x.taskId === taskId && x.role === 'reviewer') ?? running[0];
+  let target = running.find(x => x.taskId === taskId && x.role === 'reviewer') ?? running.find(x => x.role === 'reviewer') ?? running[0];
   const text = h('textarea', { rows: 12, value: `${note.title}\n\n${note.body}` });
   const err = h('p', { class: 'form-error', hidden: true });
   openModal({

@@ -1,6 +1,6 @@
 {
   "name": "parallel-ai-console",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Local-first dashboard that runs Codex, Claude Code and Antigravity CLI sessions side by side",
@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node server.js",
+    "start:open": "node server.js --open",
     "dev": "node --watch server.js",
     "test": "node --test --test-concurrency=1 \"test/**/*.test.js\"",
     "lint": "eslint .",
