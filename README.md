@@ -71,6 +71,7 @@ Keys go straight to the focused pane, including `Ctrl+C`. Press `Ctrl+B`, then:
 | `f` | Show only running sessions |
 | `w` | Open the web dashboard |
 | `Ctrl+B` | Send a literal `Ctrl+B` |
+| Mouse | Click a pane to focus it, wheel to scroll its history (hold `Shift` to select text in most terminals) |
 | `?` / `q` | Help / quit |
 
 If the web server (`npm start`) is already running, `pac` connects to it: the browser and the terminal show the same sessions, and sessions keep running after you quit `pac`. Otherwise `pac` runs the server inside itself, logs to `tui-server.log` in the data directory, and quitting stops its sessions (it asks first). While it runs, the web dashboard is available too (`Ctrl+B w`).
@@ -99,7 +100,9 @@ The dashboard never asks for passwords, tokens or API keys. It also never reads 
 | Official interactive login | Yes | Yes | Yes (inside `agy`) |
 | Status / logout commands | Yes | Yes, if `claude auth` exists | No |
 | Task prompt passed at start | Yes | Yes | No (send it with broadcast) |
-| Model / mode / effort flags | model, effort | model, permission mode | none passed (unverified) |
+| Model / mode / effort flags | model, effort, run mode | model, permission mode | none passed (unverified) |
+
+**Codex run modes** map to Codex's own flags and never disable its sandbox: `read-only`, `on-request`, `approve-for-me`, and `workspace-write` (writes only inside the session's folder, never asks; meant for unattended agents in their own worktree). On Windows, when Codex runs with its non-admin sandbox, it may still ask before every command; answer in the session or pick another mode.
 
 ### Multiple-account caveats
 
@@ -135,6 +138,7 @@ All metadata lives in `~/.parallel-ai-console/`. You can change this with `PARAL
 | `codex/<id>/` | v0.1 Codex homes, kept for migrated profiles |
 | `logs/<session>.log` | per-session terminal log, 5 MB cap per session |
 | `access-token` | dashboard access token (mode 0600) |
+| `activity.jsonl` | activity feed, newest 200 shown, compacted past 1000 lines |
 | `exports/*.patch` | read-only patches exported for reviewers |
 | `state.corrupt-*.json` | an unreadable `state.json`, set aside so the app can still start |
 | `profiles.backup-*.json` | backup made before migrating v0.1 profiles |

@@ -10,6 +10,9 @@
 - `X-Frame-Options: DENY` is sent alongside the existing CSP.
 
 ### Fixes
+- Broadcast, handoff and "send prompt" now press Enter in a separate write. Codex and Claude Code treated text+Enter as one paste and never submitted it.
+- Worktree folders are named `s-<8 chars>`, and repositories too deep for Git worktrees on Windows get a clear warning in the task preview instead of `'$GIT_DIR' too big`.
+- Git: diffs of renamed files, staged files in a repository with no commits, and untracked files on Windows now work. Diffs and patches never run diff drivers or textconv filters from the repository's config.
 - The access token can be created before the data directory exists.
 - The background git status poll no longer takes `index.lock` (`GIT_OPTIONAL_LOCKS=0`). Before, it could make an agent's `git commit` fail.
 - An unreadable `state.json` is moved to `state.corrupt-<time>.json` and the app starts. Before, it crashed on start.
@@ -18,7 +21,13 @@
 - A sign-in terminal that fails to spawn now reports `SPAWN_FAILED` instead of an internal error.
 - The client ignores malformed server messages. When its cookie is missing or stale, it reloads to the sign-in page.
 
+### Built with itself
+Part of this release was made by running Parallel AI Console on its own repository: three Codex sessions worked in parallel, with Claude as orchestrator reviewing and approving each command. Their work: TUI mouse support, the persistent activity feed, and the Git edge-case fixes. The run itself exposed the worktree path-length, Enter-submission and Codex run-mode issues fixed below.
+
 ### Features
+- Codex run modes (`read-only`, `on-request`, `approve-for-me`, `workspace-write`); none disables the sandbox.
+- TUI mouse support: click to focus a pane, wheel to scroll it. Mouse reports never reach agent sessions.
+- The activity feed is saved to `activity.jsonl` and survives restarts.
 - **Terminal UI (`pac`)**: sessions as panes in a tmux-like grid, with no browser needed. Panes are rendered through `@xterm/headless`, so full-screen CLIs such as Codex and Claude Code draw correctly. `Ctrl+B` starts a command: new task, new connection with a sign-in pane, start/stop, reviewed broadcast, zoom, scrollback, paging. `pac` attaches to a running server, or runs one inside itself.
 - Patch export: download a session's whole change set as a `.patch`, or write a read-only copy for a reviewer and open the handoff dialog with its path filled in.
 - Finish notifications: a toast and card highlight, optional desktop notifications, and the running count in the tab title.
