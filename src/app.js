@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
+import { cookieHeader, loadToken, LOCKED_PAGE, readCookie, tokenMatches } from './auth.js';
 import { appRoot } from './config.js';
 import { migrateLegacyProfiles } from './migrations.js';
 import { SessionManager } from './sessions/session-manager.js';
@@ -31,6 +32,7 @@ class Activity {
 
 export function createApp(config, { log = console.log } = {}) {
   const store = new Store(config.dataDir);
+  if (store.recoveredFrom) log(`state.json was unreadable; it was moved to ${store.recoveredFrom} and the dashboard started with empty metadata.`);
   const migration = migrateLegacyProfiles(store);
   if (migration.migrated) log(`Migrated ${migration.migrated} legacy Codex profile(s).`);
   if (migration.skipped?.length) log(`Skipped ${migration.skipped.length} legacy record(s); see migration report in ${config.dataDir}.`);
@@ -51,7 +53,8 @@ export function createApp(config, { log = console.log } = {}) {
   const activity = new Activity();
   activity.onAdd = item => emit('activity.added', { item });
   const manager = new SessionManager({ store, config, emit });
-  const { handlers, snapshot, stop } = createHandlers({ store, manager, config, emit, activity });
+  const { handlers, snapshot, stop, exportPatch } = createHandlers({ store, manager, config, emit, activity });
+  const token = config.auth === false ? null : loadToken(config.dataDir);
 
   function send(socket, text) {
     if (socket.readyState !== WebSocket.OPEN) return;
@@ -59,15 +62,38 @@ export function createApp(config, { log = console.log } = {}) {
     socket.send(text);
   }
 
-  const server = createServer((req, res) => {
+  const authorized = req => !token || tokenMatches(token, readCookie(req.headers.cookie));
+
+  const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Content-Security-Policy',
       "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     if (!allowedHosts.has(req.headers.host)) { res.writeHead(403).end(); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }).end(); return; }
-    const url = (req.url || '/').split('?')[0];
+    const [url, query = ''] = (req.url || '/').split('?');
+    if (token && !authorized(req)) {
+      const given = new URLSearchParams(query).get('token');
+      if (url === '/' && tokenMatches(token, given)) {
+        // Exchange the one-time URL token for a cookie and drop it from the address bar.
+        res.writeHead(302, { 'Set-Cookie': cookieHeader(token), Location: '/' }).end();
+        return;
+      }
+      if (url === '/') res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' }).end(LOCKED_PAGE);
+      else res.writeHead(401).end();
+      return;
+    }
+    const diffMatch = url.match(/^\/diff\/([A-Za-z0-9-]{1,64})\.patch$/);
+    if (diffMatch) {
+      try {
+        const { patch, sessionName } = await exportPatch(diffMatch[1]);
+        res.writeHead(200, { 'Content-Type': 'text/x-diff; charset=utf-8', 'Content-Disposition': `attachment; filename="${sessionName}.patch"` });
+        res.end(patch);
+      } catch (error) { res.writeHead(error.code === 'NOT_FOUND' ? 404 : 409, { 'Content-Type': 'text/plain; charset=utf-8' }).end(error.message); }
+      return;
+    }
     const logMatch = url.match(/^\/logs\/([A-Za-z0-9-]{1,64})\.log$/);
     if (logMatch) {
       const session = store.get('sessions', logMatch[1]);
@@ -89,7 +115,7 @@ export function createApp(config, { log = console.log } = {}) {
 
   sockets = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
   server.on('upgrade', (req, socket, head) => {
-    if (req.url !== '/ws' || !allowedOrigins.has(req.headers.origin) || !allowedHosts.has(req.headers.host)) {
+    if (req.url !== '/ws' || !allowedOrigins.has(req.headers.origin) || !allowedHosts.has(req.headers.host) || !authorized(req)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -106,7 +132,7 @@ export function createApp(config, { log = console.log } = {}) {
   });
 
   return {
-    server, store, manager,
+    server, store, manager, token,
     listen: () => new Promise(resolve => server.listen(config.port, config.address, () => { allowPort(server.address().port); resolve(server.address()); })),
     close: () => new Promise(resolve => {
       stop();

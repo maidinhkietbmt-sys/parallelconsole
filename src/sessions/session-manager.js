@@ -88,9 +88,8 @@ export class SessionManager {
     if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new AppError('CWD_MISSING', 'Working directory does not exist or is not accessible.');
     const { provider, executable, env } = this.resolveLaunch(connection);
 
-    this.setState(session, 'queued');
-    this.setState(session, 'starting', { startedAt: now(), endedAt: null, exitCode: null, note: null });
-
+    // Build the whole command before any state change, so a failure here cannot leave
+    // the session stuck in "starting" (which would block every later start).
     const prompt = sendPrompt && provider.getCapabilities().initialPrompt ? buildPrompt(task, session) : null;
     const command = provider.getCommand({ connection, session, prompt });
     let args = command.args;
@@ -100,11 +99,17 @@ export class SessionManager {
       else promptNote = 'Task prompt was not passed on the command line because it contains characters a Windows .cmd launcher cannot take safely. Use "Send task prompt" on the card.';
     }
 
+    this.setState(session, 'queued');
+    this.setState(session, 'starting', { startedAt: now(), endedAt: null, exitCode: null, note: null });
+
     const historyPath = join(this.logDir, `${session.id}.log`);
-    try { if (existsSync(historyPath) && statSync(historyPath).size > this.config.logLimit) truncateSync(historyPath, 0); } catch { /* ignore */ }
-    const rt = { runId: randomUUID(), history: '', logBytes: existsSync(historyPath) ? statSync(historyPath).size : 0, logStream: null, killTimer: null };
-    rt.logStream = createWriteStream(historyPath, { flags: 'a', mode: 0o600 });
-    rt.logStream.on('error', () => { rt.logStream = null; });
+    const rt = { runId: randomUUID(), history: '', logBytes: 0, logStream: null, killTimer: null };
+    try {
+      if (existsSync(historyPath) && statSync(historyPath).size > this.config.logLimit) truncateSync(historyPath, 0);
+      rt.logBytes = existsSync(historyPath) ? statSync(historyPath).size : 0;
+      rt.logStream = createWriteStream(historyPath, { flags: 'a', mode: 0o600 });
+      rt.logStream.on('error', () => { rt.logStream = null; });
+    } catch { rt.logStream = null; /* logging is best effort; the terminal still runs */ }
     this.writeLog(rt, `\n===== run ${rt.runId} · ${now()} · ${provider.displayName} =====\n`);
 
     let terminal;
@@ -193,10 +198,15 @@ export class SessionManager {
     if (!command) throw new AppError('UNSUPPORTED', `${provider.displayName} has no supported ${action} command.`);
     if (mode === 'device' && !provider.getCapabilities(caps).deviceLogin) throw new AppError('UNSUPPORTED', 'Device-code sign-in is not supported by this provider.');
     const spec = spawnSpec(executable, command.args, env);
-    const terminal = this.spawn(spec.file, spec.args, {
-      name: 'xterm-256color', cols: clampSize(cols, 100, 500), rows: clampSize(rows, 24, 200),
-      cwd: connection.configDir || this.config.dataDir, env,
-    });
+    let terminal;
+    try {
+      terminal = this.spawn(spec.file, spec.args, {
+        name: 'xterm-256color', cols: clampSize(cols, 100, 500), rows: clampSize(rows, 24, 200),
+        cwd: connection.configDir || this.config.dataDir, env,
+      });
+    } catch {
+      throw new AppError('SPAWN_FAILED', `${provider.displayName} ${action} terminal could not be started.`);
+    }
     const rt = { runId: randomUUID(), terminal, history: '', action, state: 'running', exitCode: null };
     this.connectionTerminals.set(connectionId, rt);
     const announce = () => this.emit('connection.terminal', { connectionId, runId: rt.runId, action, state: rt.state, exitCode: rt.exitCode });

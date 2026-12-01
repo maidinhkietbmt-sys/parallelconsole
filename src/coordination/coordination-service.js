@@ -33,7 +33,11 @@ export function broadcast(manager, store, targets, text) {
 
 /** Single line: typed text + Enter. Multi-line: bracketed paste so TUIs receive it as one message. */
 export function encodeSubmission(text) {
-  const normalized = text.replace(/\r\n?/g, '\n');
+  // Reviewed text is prose. Drop control characters (a pasted Ctrl-C or ESC could interrupt or
+  // drive the TUI) and any bracketed-paste markers that would end the paste block early.
+  const normalized = text.replace(/\r\n?/g, '\n')
+    .replace(/\x1b\[20[01]~/g, '')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
   if (!normalized.includes('\n')) return normalized + '\r';
   return `\x1b[200~${normalized}\x1b[201~\r`;
 }

@@ -41,7 +41,9 @@ export function connect() {
     setStatus('connected');
   };
   socket.onmessage = event => {
-    const msg = JSON.parse(event.data);
+    let msg;
+    try { msg = JSON.parse(event.data); } catch { return; }
+    if (!msg || typeof msg.type !== 'string') return;
     if (msg.requestId && pending.has(msg.requestId)) {
       const { resolve, reject } = pending.get(msg.requestId);
       pending.delete(msg.requestId);
@@ -51,7 +53,11 @@ export function connect() {
     }
     fire(msg.type, msg.payload);
   };
+  let opened = false;
+  socket.addEventListener('open', () => { opened = true; });
   socket.onclose = () => {
+    // Rejected before opening: if the access cookie is missing or stale, reload to show the sign-in page.
+    if (!opened) fetch('/', { method: 'HEAD', cache: 'no-store' }).then(r => { if (r.status === 401) location.reload(); }).catch(() => {});
     for (const { reject } of pending.values()) reject(new Error('Mất kết nối. Kiểm tra trạng thái trước khi thử lại.'));
     pending.clear();
     attempts += 1;

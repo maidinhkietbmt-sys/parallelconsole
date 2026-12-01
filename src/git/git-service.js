@@ -7,7 +7,9 @@ export class GitError extends Error {
 /** Run git directly (no shell). */
 export function git(cwd, args, { timeoutMs = 20000, maxBuffer = 8 * 1024 * 1024, okCodes = [0] } = {}) {
   return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, timeout: timeoutMs, maxBuffer, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' } },
+    // GIT_OPTIONAL_LOCKS=0: the 15 s status poll must never take index.lock while an agent is committing.
+    // GIT_LITERAL_PATHSPECS=1: file names reported by git (and chosen by agents) are never read as pathspec magic.
+    execFile('git', args, { cwd, timeout: timeoutMs, maxBuffer, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_LITERAL_PATHSPECS: '1', LC_ALL: 'C' } },
       (error, stdout, stderr) => {
         if (error && okCodes.includes(error.code)) { resolve(stdout); return; }
         if (error) {
@@ -70,4 +72,32 @@ export async function fileDiff(cwd, file) {
     return { file, untracked: true, diff: out || `(new untracked file: ${file})` };
   }
   return { file, untracked: false, diff: await git(cwd, ['diff', 'HEAD', '--', file]) };
+}
+
+export const PATCH_LIMIT = 20 * 1024 * 1024;
+const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null';
+
+/**
+ * Whole working-tree change set as one patch (tracked changes vs HEAD plus untracked files),
+ * suitable for `git apply`. Read-only: the index and working tree are never touched.
+ */
+export async function workingTreePatch(cwd) {
+  const current = await status(cwd);
+  const parts = [];
+  let size = 0;
+  const add = text => {
+    if (!text) return;
+    size += Buffer.byteLength(text);
+    if (size > PATCH_LIMIT) throw new GitError('Patch is larger than 20 MB; export it with git directly.', 'PATCH_TOO_LARGE');
+    parts.push(text.endsWith('\n') ? text : `${text}\n`);
+  };
+  let hasHead = true;
+  try { await git(cwd, ['rev-parse', '--verify', '-q', 'HEAD']); } catch { hasHead = false; }
+  if (hasHead) add(await git(cwd, ['diff', 'HEAD', '--binary'], { maxBuffer: PATCH_LIMIT + 1024 }));
+  const untracked = current.files.filter(f => f.untracked);
+  if (untracked.length > 500) throw new GitError('More than 500 untracked files; export them with git directly.', 'PATCH_TOO_LARGE');
+  for (const f of untracked) {
+    add(await git(cwd, ['diff', '--no-index', '--binary', '--', NULL_DEVICE, f.path], { okCodes: [0, 1], maxBuffer: PATCH_LIMIT + 1024 }));
+  }
+  return { patch: parts.join(''), files: current.files.length, branch: current.branch, bytes: size };
 }

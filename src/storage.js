@@ -3,10 +3,19 @@ import { join } from 'node:path';
 
 export const COLLECTIONS = ['connections', 'workspaces', 'tasks', 'sessions', 'notes'];
 
+const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
 export function atomicWriteJson(file, value) {
   const temporary = `${file}.${process.pid}.tmp`;
   writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
-  renameSync(temporary, file);
+  // On Windows, antivirus or a file indexer can hold the target open for a moment; retry briefly.
+  for (let attempt = 0; ; attempt++) {
+    try { renameSync(temporary, file); return; } catch (error) {
+      if (!RETRYABLE.has(error.code) || attempt >= 6) throw error;
+      pause(15 * (attempt + 1));
+    }
+  }
 }
 
 export function readJson(file, fallback) {
@@ -24,7 +33,17 @@ export class Store {
     this.dataDir = dataDir;
     this.file = join(dataDir, 'state.json');
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const raw = readJson(this.file, null);
+    let raw;
+    try {
+      raw = readJson(this.file, null);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      // A truncated or hand-edited state.json must not keep the dashboard from starting.
+      // Keep the broken file next to it for recovery and start with empty metadata.
+      this.recoveredFrom = join(dataDir, `state.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+      renameSync(this.file, this.recoveredFrom);
+      raw = null;
+    }
     this.exists = Boolean(raw);
     this.data = { version: 2, migratedLegacy: false };
     for (const name of COLLECTIONS) this.data[name] = Array.isArray(raw?.[name]) ? raw[name] : [];

@@ -32,8 +32,11 @@ export function validate(shape, value, path = 'payload') {
   return value;
 }
 
+// Model names become a CLI argument value: never let one start with "-" and be read as another flag.
+const MODEL = { check: v => typeof v === 'string' && /^\s*(?:[A-Za-z0-9][\w.:/@+[\]-]{0,79})?\s*$/.test(v), msg: 'a model name (letters, digits, . _ - : / @ + [ ])' };
+
 const providerOptions = {
-  model: opt(t.nullable(t.str(80))),
+  model: opt(t.nullable(MODEL)),
   mode: opt(t.nullable(t.str(40))),
   effort: opt(t.nullable(t.str(20))),
 };
@@ -41,7 +44,7 @@ const connectionFields = {
   name: t.str(48, 1),
   accountLabel: opt(t.str(64)),
   executableOverride: opt(t.nullable(t.str(4096))),
-  defaultModel: opt(t.nullable(t.str(80))),
+  defaultModel: opt(t.nullable(MODEL)),
   defaultMode: opt(t.nullable(t.str(40))),
   defaultEffort: opt(t.nullable(t.str(20))),
   pinned: opt(t.bool),
@@ -86,6 +89,7 @@ export const commandSchemas = {
   'session.getGitStatus': { sessionId: t.id },
   'session.getGitDiff': { sessionId: t.id, file: t.str(4096, 1) },
   'session.pin': { sessionId: t.id, pinned: t.bool },
+  'session.exportDiff': { sessionId: t.id },
   'git.pruneWorktrees': { workspaceId: t.id },
   'broadcast.send': { targets: t.array(t.object({ sessionId: t.id, runId: t.id }), 32), text: t.str(16000, 1), taskId: opt(t.nullable(t.id)) },
   'coordination.note.create': { taskId: t.id, kind: t.oneOf(NOTE_KINDS), title: t.str(120, 1), body: t.str(20000), sourceSessionId: opt(t.nullable(t.id)) },
