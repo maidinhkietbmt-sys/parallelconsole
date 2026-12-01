@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { broadcast, createNote, encodeSubmission, updateNote } from '../coordination/coordination-service.js';
 import { fileDiff, status as gitStatus, workingTreePatch } from '../git/git-service.js';
-import { createWorktree, plan as planWorktree, pruneWorktrees, removeWorktree, slugify } from '../git/worktree-service.js';
+import { createWorktree, plan as planWorktree, pruneWorktrees, removeWorktree, slugify, worktreePathProblem } from '../git/worktree-service.js';
 import { describeProviders, getProvider, ISOLATION_LABELS } from '../providers/index.js';
 import { AppError } from '../sessions/session-manager.js';
 import { createWorkspace, refreshWorkspace } from '../workspaces/workspace-service.js';
@@ -264,6 +264,8 @@ export function createHandlers({ store, manager, config, emit, activity }) {
       const problems = [];
       if (payload.isolate && !workspace.isGitRepository) problems.push('Workspace is not a Git repository.');
       if (payload.isolate && workspace.isGitRepository && !workspace.hasCommits) problems.push('Repository has no commits yet.');
+      const deep = payload.isolate && worktreePathProblem(workspace.rootPath);
+      if (deep) problems.push(deep);
       return {
         workspace: { rootPath: workspace.rootPath, isGitRepository: workspace.isGitRepository, defaultBranch: workspace.defaultBranch },
         problems,
