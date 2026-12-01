@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
+import { Activity } from './activity.js';
 import { cookieHeader, loadToken, LOCKED_PAGE, readCookie, tokenMatches } from './auth.js';
 import { appRoot } from './config.js';
 import { migrateLegacyProfiles } from './migrations.js';
@@ -19,16 +20,6 @@ const STATIC = new Map([
   ...['app', 'api', 'store', 'terminals', 'dashboard', 'connections', 'tasks', 'git', 'modals', 'command-palette', 'utils', 'inspector', 'views']
     .map(name => [`/js/${name}.js`, [`public/js/${name}.js`, 'text/javascript']]),
 ]);
-
-class Activity {
-  constructor() { this.items = []; }
-  add(text) {
-    this.items.unshift({ id: crypto.randomUUID(), text, at: new Date().toISOString() });
-    this.items.length = Math.min(this.items.length, 200);
-    this.onAdd?.(this.items[0]);
-  }
-  list() { return this.items; }
-}
 
 export function createApp(config, { log = console.log } = {}) {
   const store = new Store(config.dataDir);
@@ -50,7 +41,7 @@ export function createApp(config, { log = console.log } = {}) {
     const text = JSON.stringify(envelope(type, payload));
     for (const socket of sockets.clients) send(socket, text);
   };
-  const activity = new Activity();
+  const activity = new Activity(config.dataDir);
   activity.onAdd = item => emit('activity.added', { item });
   const manager = new SessionManager({ store, config, emit });
   const { handlers, snapshot, stop, exportPatch } = createHandlers({ store, manager, config, emit, activity });

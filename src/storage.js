@@ -7,8 +7,13 @@ const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 export function atomicWriteJson(file, value) {
+  atomicWriteText(file, JSON.stringify(value, null, 2) + '\n');
+}
+
+/** Write to a temporary file, then rename over the target, so readers never see a half-written file. */
+export function atomicWriteText(file, text) {
   const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+  writeFileSync(temporary, text, { mode: 0o600 });
   // On Windows, antivirus or a file indexer can hold the target open for a moment; retry briefly.
   for (let attempt = 0; ; attempt++) {
     try { renameSync(temporary, file); return; } catch (error) {
