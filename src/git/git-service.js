@@ -18,7 +18,7 @@ export function git(cwd, args, { timeoutMs = 20000, maxBuffer = 8 * 1024 * 1024,
           return;
         }
         resolve(stdout);
-      });
+      }).stdin?.end();
   });
 }
 
@@ -40,42 +40,65 @@ export async function currentBranch(cwd) {
   try { return (await git(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim(); } catch { return null; }
 }
 
-/** Parse `git status --porcelain=v1 -z`. */
-export function parsePorcelain(output) {
+function parseStatusEntries(output) {
   const entries = output.split('\0').filter(Boolean);
   const files = [];
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     const status = entry.slice(0, 2);
     const path = entry.slice(3);
-    if (status[0] === 'R' || status[0] === 'C') i += 1; // skip original path
-    files.push({ path, status: status.trim() || status, untracked: status === '??' });
+    // NUL-delimited rename and copy records put the destination first.
+    const originalPath = /[RC]/.test(status) ? entries[++i] : undefined;
+    files.push({ path, status: status.trim() || status, untracked: status === '??', originalPath });
   }
   return files;
 }
 
+/** Parse `git status --porcelain=v1 -z`. */
+export function parsePorcelain(output) {
+  return parseStatusEntries(output).map(({ path, status, untracked }) => ({ path, status, untracked }));
+}
+
+function readPorcelain(cwd) {
+  return git(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+}
+
 export async function status(cwd) {
-  const [porcelain, branch] = await Promise.all([git(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all']), currentBranch(cwd)]);
+  const [porcelain, branch] = await Promise.all([readPorcelain(cwd), currentBranch(cwd)]);
   const files = parsePorcelain(porcelain);
   let stat = '';
   try { stat = (await git(cwd, ['diff', 'HEAD', '--shortstat'])).trim(); } catch { /* no commits */ }
   return { branch, files, changedCount: files.length, dirty: files.length > 0, shortStat: stat };
 }
 
+async function diffBase(cwd) {
+  try {
+    return (await git(cwd, ['rev-parse', '--verify', 'HEAD'])).trim();
+  } catch {
+    return (await git(cwd, ['hash-object', '-t', 'tree', '--stdin'])).trim();
+  }
+}
+
+function untrackedDiff(cwd, file, flags = [], options = {}) {
+  // Git recognizes /dev/null as the missing side of a diff on Windows too.
+  return git(cwd, ['diff', '--no-index', ...flags, '--', '/dev/null', file], { ...options, okCodes: [0, 1] });
+}
+
 export async function fileDiff(cwd, file) {
-  const current = await status(cwd);
-  const entry = current.files.find(f => f.path === file);
+  const entry = parseStatusEntries(await readPorcelain(cwd)).find(f => f.path === file);
   if (!entry) throw new GitError('File is not in the changed-file list.', 'FILE_NOT_CHANGED');
   if (entry.untracked) {
-    // `git diff --no-index` exits 1 when files differ.
-    const out = await git(cwd, ['diff', '--no-index', '--', process.platform === 'win32' ? 'NUL' : '/dev/null', file], { okCodes: [0, 1] }).catch(() => null);
+    const out = await untrackedDiff(cwd, file, ['--no-ext-diff', '--no-textconv']).catch(() => null);
     return { file, untracked: true, diff: out || `(new untracked file: ${file})` };
   }
-  return { file, untracked: false, diff: await git(cwd, ['diff', 'HEAD', '--', file]) };
+  const paths = entry.originalPath ? [entry.originalPath, file] : [file];
+  // Never run diff drivers or textconv filters from the repository's own config (agents can edit it).
+  const diff = await git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--find-renames', await diffBase(cwd), '--', ...paths]);
+  return { file, untracked: false, diff };
 }
 
 export const PATCH_LIMIT = 20 * 1024 * 1024;
-const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null';
+const PATCH_FLAGS = ['--binary', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/'];
 
 /**
  * Whole working-tree change set as one patch (tracked changes vs HEAD plus untracked files),
@@ -91,13 +114,12 @@ export async function workingTreePatch(cwd) {
     if (size > PATCH_LIMIT) throw new GitError('Patch is larger than 20 MB; export it with git directly.', 'PATCH_TOO_LARGE');
     parts.push(text.endsWith('\n') ? text : `${text}\n`);
   };
-  let hasHead = true;
-  try { await git(cwd, ['rev-parse', '--verify', '-q', 'HEAD']); } catch { hasHead = false; }
-  if (hasHead) add(await git(cwd, ['diff', 'HEAD', '--binary'], { maxBuffer: PATCH_LIMIT + 1024 }));
+  const options = { maxBuffer: PATCH_LIMIT + 1024 };
+  add(await git(cwd, ['diff', ...PATCH_FLAGS, '--find-renames', await diffBase(cwd), '--'], options));
   const untracked = current.files.filter(f => f.untracked);
   if (untracked.length > 500) throw new GitError('More than 500 untracked files; export them with git directly.', 'PATCH_TOO_LARGE');
   for (const f of untracked) {
-    add(await git(cwd, ['diff', '--no-index', '--binary', '--', NULL_DEVICE, f.path], { okCodes: [0, 1], maxBuffer: PATCH_LIMIT + 1024 }));
+    add(await untrackedDiff(cwd, f.path, PATCH_FLAGS, options));
   }
   return { patch: parts.join(''), files: current.files.length, branch: current.branch, bytes: size };
 }
