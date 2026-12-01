@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { WebSocket } from 'ws';
 import { loadToken } from '../src/auth.js';
-import { encodeSubmission } from '../src/coordination/coordination-service.js';
+import { broadcast, encodeSubmission } from '../src/coordination/coordination-service.js';
 import { ensureSpawnHelper } from '../src/providers/exec.js';
 import { Store } from '../src/storage.js';
 import { validateEnvelope } from '../src/validation/schemas.js';
@@ -68,6 +68,17 @@ test('broadcast text cannot smuggle control keys or end the bracketed paste', ()
   assert.equal(encodeSubmission('stop\x03 now'), 'stop now\r');
   assert.equal(encodeSubmission('a\x1b[201~\nrm -rf'), '\x1b[200~a\nrm -rf\x1b[201~\r');
   assert.equal(encodeSubmission('tab\tkept'), 'tab\tkept\r');
+});
+
+test('broadcast types the text first and presses Enter in a separate write', async () => {
+  const writes = [];
+  const session = { id: 's1', name: 'S', state: 'running' };
+  const manager = { runtime: new Map([['s1', { runId: 'r1' }]]), input: (id, runId, data) => writes.push(data) };
+  const store = { get: () => session };
+  assert.equal(broadcast(manager, store, [{ sessionId: 's1', runId: 'r1' }], 'run the tests', { enterDelayMs: 20 }), 1);
+  assert.deepEqual(writes, ['run the tests'], 'no Enter in the same burst (TUIs would treat it as part of a paste)');
+  await new Promise(r => setTimeout(r, 60));
+  assert.deepEqual(writes, ['run the tests', '\r']);
 });
 
 test('model names cannot be read as extra CLI flags', () => {
