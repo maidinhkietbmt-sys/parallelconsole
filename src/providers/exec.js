@@ -1,4 +1,5 @@
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawn } from 'node-pty';
 
@@ -92,6 +93,27 @@ export function runCapture(executable, args, { env, cwd, timeoutMs = 15000 } = {
       resolvePromise({ exitCode, output });
     });
   });
+}
+
+/**
+ * node-pty on macOS/Linux launches every PTY through a small `spawn-helper` binary. Its install
+ * script normally marks it executable, but npm 11 skips install scripts until they are approved,
+ * and then every spawn fails with "posix_spawnp failed". Restore the executable bit ourselves.
+ */
+export function ensureSpawnHelper({ platform = process.platform, root } = {}) {
+  if (platform === 'win32') return [];
+  const fixed = [];
+  try {
+    const base = root ?? dirname(createRequire(import.meta.url).resolve('node-pty/package.json'));
+    const candidates = [join(base, 'build', 'Release', 'spawn-helper'), join(base, 'build', 'Debug', 'spawn-helper')];
+    const prebuilds = join(base, 'prebuilds');
+    if (existsSync(prebuilds)) for (const dir of readdirSync(prebuilds)) candidates.push(join(prebuilds, dir, 'spawn-helper'));
+    for (const file of candidates) {
+      if (!existsSync(file)) continue;
+      try { accessSync(file, constants.X_OK); } catch { chmodSync(file, 0o755); fixed.push(file); }
+    }
+  } catch { /* best effort: spawning will report its own error */ }
+  return fixed;
 }
 
 /** Copy of parent env minus variables that would bypass per-connection authentication. */

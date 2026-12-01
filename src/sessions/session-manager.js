@@ -3,7 +3,7 @@ import { createWriteStream, existsSync, mkdirSync, statSync, truncateSync } from
 import { join } from 'node:path';
 import { spawn as ptySpawn } from 'node-pty';
 import { getProvider } from '../providers/index.js';
-import { canPassArgs, ProviderError, spawnSpec } from '../providers/exec.js';
+import { canPassArgs, ensureSpawnHelper, ProviderError, spawnSpec } from '../providers/exec.js';
 import { ACTIVE, INPUT_STATES, transition } from './state-machine.js';
 
 const now = () => new Date().toISOString();
@@ -25,6 +25,7 @@ export class SessionManager {
     this.spawn = spawn;
     this.runtime = new Map(); // sessionId -> runtime
     this.connectionTerminals = new Map(); // connectionId -> runtime
+    if (spawn === ptySpawn) ensureSpawnHelper();
     this.logDir = join(config.dataDir, 'logs');
     mkdirSync(this.logDir, { recursive: true, mode: 0o700 });
     // Processes do not survive a server restart; record that truthfully.
@@ -119,6 +120,7 @@ export class SessionManager {
         name: 'xterm-256color', cols: clampSize(cols, 100, 500), rows: clampSize(rows, 30, 200), cwd, env,
       });
     } catch (error) {
+      if (!(error instanceof ProviderError)) console.error(`[session ${session.id}] spawn failed:`, error.message);
       rt.logStream?.end();
       this.setState(session, 'failed', { endedAt: now(), note: error instanceof ProviderError ? error.message : 'Process could not be started.' });
       throw new AppError('SPAWN_FAILED', error instanceof ProviderError ? error.message : 'Process could not be started.');
