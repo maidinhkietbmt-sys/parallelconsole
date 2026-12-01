@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
 import { WebSocket } from 'ws';
 import { loadToken } from '../src/auth.js';
 import { encodeSubmission } from '../src/coordination/coordination-service.js';
+import { ensureSpawnHelper } from '../src/providers/exec.js';
 import { Store } from '../src/storage.js';
 import { validateEnvelope } from '../src/validation/schemas.js';
 import { connectClient, startApp, tempDir } from './helpers.js';
@@ -60,6 +61,7 @@ test('access token can be turned off and is stable across restarts', async t => 
 
   const dir = tempDir('pac-token-');
   assert.equal(loadToken(dir), loadToken(dir), 'bookmarked links keep working after a restart');
+  assert.match(loadToken(join(dir, 'not', 'created', 'yet')), /^[A-Za-z0-9_-]{32,}$/, 'works before the data directory exists');
 });
 
 test('broadcast text cannot smuggle control keys or end the bracketed paste', () => {
@@ -72,6 +74,17 @@ test('model names cannot be read as extra CLI flags', () => {
   const env = model => ({ version: 1, type: 'session.create', payload: { taskId: 'a', sessionId: 'b', connectionId: 'c', role: 'none', isolate: false, model } });
   for (const ok of ['gpt-5.1-codex', 'sonnet[1m]', 'claude-opus-4-5', 'org/model:latest', '', null]) assert.doesNotThrow(() => validateEnvelope(env(ok)), String(ok));
   for (const bad of ['--dangerously-skip-permissions', '-c', 'a b', 'x;y']) assert.throws(() => validateEnvelope(env(bad)), /model/, bad);
+});
+
+test('node-pty spawn-helper gets its executable bit back when install scripts did not run', { skip: process.platform === 'win32' && 'POSIX permissions only' }, () => {
+  const root = tempDir('pac-pty-');
+  const dir = join(root, 'prebuilds', 'darwin-arm64');
+  mkdirSync(dir, { recursive: true });
+  const helper = join(dir, 'spawn-helper');
+  writeFileSync(helper, '#!/bin/sh\n', { mode: 0o644 });
+  assert.deepEqual(ensureSpawnHelper({ platform: 'darwin', root }), [helper]);
+  assert.ok(statSync(helper).mode & 0o100);
+  assert.deepEqual(ensureSpawnHelper({ platform: 'darwin', root }), [], 'idempotent');
 });
 
 test('a corrupt state.json is set aside instead of crashing the server', () => {

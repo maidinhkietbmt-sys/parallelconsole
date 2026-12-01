@@ -10,6 +10,7 @@
 - `X-Frame-Options: DENY` is sent alongside the existing CSP.
 
 ### Fixes
+- The access token can be created before the data directory exists.
 - The background git status poll no longer takes `index.lock` (`GIT_OPTIONAL_LOCKS=0`). Before, it could make an agent's `git commit` fail.
 - An unreadable `state.json` is moved to `state.corrupt-<time>.json` and the app starts. Before, it crashed on start.
 - Atomic state writes retry briefly when Windows reports `EPERM`, `EBUSY` or `EACCES`, for example while antivirus holds the file.
@@ -18,6 +19,7 @@
 - The client ignores malformed server messages. When its cookie is missing or stale, it reloads to the sign-in page.
 
 ### Features
+- **Terminal UI (`pac`)**: sessions as panes in a tmux-like grid, with no browser needed. Panes are rendered through `@xterm/headless`, so full-screen CLIs such as Codex and Claude Code draw correctly. `Ctrl+B` starts a command: new task, new connection with a sign-in pane, start/stop, reviewed broadcast, zoom, scrollback, paging. `pac` attaches to a running server, or runs one inside itself.
 - Patch export: download a session's whole change set as a `.patch`, or write a read-only copy for a reviewer and open the handoff dialog with its path filled in.
 - Finish notifications: a toast and card highlight, optional desktop notifications, and the running count in the tab title.
 - Dashboard search (`/`) and status tiles that also act as filters.

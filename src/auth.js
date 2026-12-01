@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -18,6 +18,7 @@ export function loadToken(dataDir) {
     if (TOKEN_RE.test(existing)) return existing;
   } catch { /* first start */ }
   const token = randomBytes(32).toString('base64url');
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 }); // `pac` can run before the server ever created it
   writeFileSync(file, `${token}\n`, { mode: 0o600 });
   return token;
 }

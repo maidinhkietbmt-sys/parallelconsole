@@ -46,6 +46,35 @@ npm run start:open   # or: npm start, then open the printed link
 
 This starts four demo terminals. Type into them, broadcast a message, reload the tab, stop sessions and restart them.
 
+## Terminal UI (`pac`)
+
+The same sessions can be run from a terminal without a browser. Each session is a pane in a tmux-like grid.
+
+```bash
+npm run tui:demo        # four demo panes
+npm run tui             # open in the current folder (it becomes the workspace for new tasks)
+npm link && pac ~/code/my-repo   # optional: install the `pac` command globally
+```
+
+Keys go straight to the focused pane, including `Ctrl+C`. Press `Ctrl+B`, then:
+
+| Key | Action |
+| --- | --- |
+| `n` | New task: prompt, which connections (`1 2`, `1x3`), roles, optional worktree per session |
+| `c` | New connection, with an optional sign-in pane (`codex login`, `claude auth login`, …) |
+| `d` | Run the four demo sessions |
+| `s` / `a` | Start or stop the focused session / archive it |
+| `b` | Reviewed broadcast to the running sessions of the focused task |
+| `Tab`, arrows, `h j k l`, `1`–`9` | Move focus |
+| `z` | Zoom the focused pane |
+| `PgUp` `PgDn` or `[` `]` | Scroll the focused pane's history |
+| `f` | Show only running sessions |
+| `w` | Open the web dashboard |
+| `Ctrl+B` | Send a literal `Ctrl+B` |
+| `?` / `q` | Help / quit |
+
+If the web server (`npm start`) is already running, `pac` connects to it: the browser and the terminal show the same sessions, and sessions keep running after you quit `pac`. Otherwise `pac` runs the server inside itself, logs to `tui-server.log` in the data directory, and quitting stops its sessions (it asks first). While it runs, the web dashboard is available too (`Ctrl+B w`).
+
 ## Connection setup
 
 1. Open **Kết nối mới** (New Connection), or press `Ctrl/Cmd+Alt+N`.
@@ -174,7 +203,7 @@ browser (public/js/*)  ──WebSocket v1──▶  src/websocket/handlers.js
 
 ```bash
 npm run dev      # restart on change
-npm test         # node --test (24 tests, includes 4 concurrent demo sessions, real git worktrees, access token and patch export)
+npm test         # node --test (29 tests: concurrent demo sessions, real git worktrees, access token, patch export, terminal UI end to end)
 npm run lint     # eslint, correctness rules only
 npm run check    # lint + test
 ```
@@ -197,6 +226,20 @@ Contributions are welcome. Keep provider-specific code inside `src/providers/*`,
 Parallel AI Console là dashboard chạy trên máy của bạn để mở và theo dõi nhiều phiên Codex, Claude Code và Antigravity song song. Mỗi phiên có thể chạy trong một Git worktree riêng.
 
 **Chạy nhanh:** `npm ci`, rồi `npm run start:open` (trình duyệt tự mở), rồi bấm **Chạy demo**. Nếu dùng `npm start`, hãy mở đường dẫn có `?token=…` được in ra. Chỉ cần mở một lần, sau đó trình duyệt nhớ token bằng cookie.
+
+**Chạy trong terminal (không cần trình duyệt):** `npm run tui:demo` để thử, hoặc `npm run tui` trong thư mục dự án. Mỗi phiên là một ô, giống tmux. Mọi phím (kể cả Ctrl+C) đi vào ô đang chọn. Nhấn **Ctrl+B** rồi:
+- `n`: task mới
+- `c`: kết nối mới
+- `d`: demo
+- `s`: chạy/dừng
+- `b`: phát lệnh
+- `Tab` hoặc mũi tên: chuyển ô
+- `z`: phóng to
+- `PgUp`: cuộn
+- `?`: trợ giúp
+- `q`: thoát
+
+Nếu `npm start` đang chạy, `pac` nối vào máy chủ đó và các phiên vẫn chạy tiếp sau khi thoát `pac`.
 
 **Mới ở v0.3:**
 - Token truy cập: tiến trình khác hay người dùng khác trên cùng máy không điều khiển được terminal của bạn. Tắt bằng `PARALLEL_AI_AUTH=off`.
