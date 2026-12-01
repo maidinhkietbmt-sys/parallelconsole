@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { antigravityAdapter } from '../../src/providers/antigravity.js';
 import { claudeAdapter } from '../../src/providers/claude.js';
-import { codexAdapter } from '../../src/providers/codex.js';
+import { CODEX_MODES, codexAdapter } from '../../src/providers/codex.js';
 import { locateExecutable, scrubbedEnv } from '../../src/providers/exec.js';
 import { tempDir } from '../helpers.js';
 
@@ -17,6 +17,11 @@ test('codex command, env and isolation', () => {
   const cmd = codexAdapter.getCommand({ connection: connection('codex', { defaultModel: 'gpt-5' }), session: { providerOptions: { effort: 'high' } }, prompt: 'do it' });
   assert.deepEqual(cmd.args, ['-c', 'cli_auth_credentials_store="file"', '-m', 'gpt-5', '-c', 'model_reasoning_effort="high"']);
   assert.equal(cmd.prompt, 'do it');
+  const unattended = codexAdapter.getCommand({ connection: connection('codex', { defaultMode: 'workspace-write' }), session: {}, prompt: null });
+  assert.deepEqual(unattended.args.slice(-4), ['--sandbox', 'workspace-write', '--ask-for-approval', 'never']);
+  const bogus = codexAdapter.getCommand({ connection: connection('codex'), session: { providerOptions: { mode: '--dangerously-bypass-approvals-and-sandbox' } }, prompt: null });
+  assert.deepEqual(bogus.args, ['-c', 'cli_auth_credentials_store="file"'], 'unknown modes pass no flags');
+  assert.ok(!Object.values(CODEX_MODES).flat().some(a => /dangerously|bypass/.test(a)), 'no mode disables the sandbox');
   assert.deepEqual(codexAdapter.getLoginCommand({ mode: 'device' }).args.slice(-2), ['login', '--device-auth']);
   assert.equal(codexAdapter.authenticationIsolation, 'independent-config-directory');
 });
