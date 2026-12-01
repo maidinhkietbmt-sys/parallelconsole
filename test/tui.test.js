@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
 import { parseAssignments, parseRoles, TerminalUI, tokenize } from '../src/tui/app.js';
@@ -46,6 +47,72 @@ test('keys, assignments and roles parse like the prompts promise', () => {
   assert.deepEqual(parseRoles('', 2), ['implementer', 'reviewer']);
   assert.deepEqual(parseRoles('r -', 3), ['reviewer', 'none', 'none']);
   assert.equal(parseRoles('zz', 1), null);
+});
+
+test('tokenize keeps SGR mouse presses and releases whole', () => {
+  const press = '\x1b[<0;42;12M';
+  const release = '\x1b[<0;42;12m';
+  assert.deepEqual(tokenize('a' + press + release + 'b'), ['a', press, release, 'b']);
+});
+
+test('terminal UI routes mouse events to panes without forwarding them to sessions', async t => {
+  const client = new EventEmitter();
+  const sent = [];
+  client.start = () => {};
+  client.send = (type, payload) => sent.push({ type, ...payload });
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let screen = '';
+  output.on('data', chunk => { screen += chunk.toString(); });
+  const ui = new TerminalUI({ client, input, output, cols: 140, rows: 44 });
+  t.after(() => ui.stop());
+  ui.start();
+  assert.ok(screen.includes('\x1b[?1000h\x1b[?1006h'));
+  client.emit('app.state', {
+    sessions: ['first', 'second'].map(id => ({ id, runId: id, state: 'running', createdAt: id })),
+  });
+  ui.draw();
+
+  const [first, second] = ui.layout.rects;
+  const { area } = ui.layout;
+  const mouse = (button, rect, action = 'M', row = area.y + rect.y + 2) =>
+    '\x1b[<' + button + ';' + (area.x + rect.x + 2) + ';' + row + action;
+  const pane = ui.pane('session', 'second');
+  pane.setRun('second');
+  await new Promise(resolve => pane.term.write('history\r\n'.repeat(60), resolve));
+
+  assert.equal(ui.focusKey, 'session:first');
+  input.write(mouse(64, second));
+  assert.equal(pane.scroll, 3);
+  assert.equal(ui.focusKey, 'session:first');
+  input.write(mouse(65, second));
+  assert.equal(pane.scroll, 0);
+
+  const click = mouse(0, second);
+  input.write(click.slice(0, 5));
+  input.write(click.slice(5));
+  assert.equal(ui.focusKey, 'session:second');
+  input.write(mouse(0, first, 'm') + mouse(0, first, 'M', 1) + mouse(0, first, 'M', 44));
+  assert.equal(ui.focusKey, 'session:second');
+
+  input.write('\x02?');
+  input.write(mouse(0, first) + mouse(64, second));
+  assert.ok(ui.overlay);
+  assert.equal(ui.focusKey, 'session:second');
+  assert.equal(pane.scroll, 0);
+  input.write('x');
+  const answer = ui.ask('Nội dung', 'abc');
+  input.write(mouse(0, first) + mouse(64, second) + '\r');
+  assert.equal(await answer, 'abc');
+  assert.equal(ui.focusKey, 'session:second');
+  assert.equal(pane.scroll, 0);
+
+  input.write(click + 'hello');
+  assert.deepEqual(sent.filter(event => event.type === 'session.input'), [
+    { type: 'session.input', sessionId: 'second', runId: 'second', data: 'hello' },
+  ]);
+  ui.stop();
+  assert.ok(screen.includes('\x1b[?1006l\x1b[?1000l'));
 });
 
 test('pane copies colours from the terminal and translates arrows in application-cursor mode', async () => {

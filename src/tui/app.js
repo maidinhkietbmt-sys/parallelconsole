@@ -2,6 +2,7 @@ import { Pane } from './pane.js';
 import { layoutGrid, padEnd, Screen, textWidth, truncate } from './screen.js';
 
 const PREFIX = '\x02'; // Ctrl+B, as in tmux
+const MOUSE_REPORT = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
 const ACTIVE = new Set(['starting', 'running', 'waiting_input', 'stopping']);
 const INPUT = new Set(['running', 'waiting_input']);
 const STATE_LABEL = {
@@ -81,6 +82,7 @@ export class TerminalUI {
     this.scheduled = null;
     this.forceNext = true;
     this.closed = false;
+    this.pendingMouse = '';
   }
 
   // ---------- lifecycle ----------
@@ -105,7 +107,7 @@ export class TerminalUI {
     c.on('close', () => { if (!this.closed) { this.say('Mất kết nối tới máy chủ. Nhấn Ctrl+B q để thoát.', 'bad'); } });
     this.onData = data => this.handleInput(String(data));
     this.input.on('data', this.onData);
-    this.output.write('\x1b[?1049h\x1b[?2004h\x1b[?25l\x1b[2J');
+    this.output.write('\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b[?25l\x1b[2J');
     this.ticker = setInterval(() => { if (this.state.sessions.some(s => ACTIVE.has(s.state))) this.render(); }, 1000);
     this.ticker.unref?.();
     c.start();
@@ -117,8 +119,9 @@ export class TerminalUI {
     this.closed = true;
     clearInterval(this.ticker);
     clearTimeout(this.scheduled);
+    clearTimeout(this.escapeTimer);
     this.input.off?.('data', this.onData);
-    this.output.write('\x1b[0m\x1b[?2004l\x1b[?25h\x1b[?1049l');
+    this.output.write('\x1b[0m\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?25h\x1b[?1049l');
     for (const pane of this.panes.values()) pane.dispose();
   }
 
@@ -361,6 +364,44 @@ export class TerminalUI {
 
   // ---------- input ----------
   handleInput(data) {
+    clearTimeout(this.escapeTimer);
+    data = this.pendingMouse + data;
+    this.pendingMouse = data.match(/\x1b(?:\[(?:<[\d;]*)?)?(?![\s\S])/)?.[0] ?? '';
+    if (this.pendingMouse) data = data.slice(0, -this.pendingMouse.length);
+    // A lone Escape can be a key or the first byte of a mouse report.
+    if (this.pendingMouse === '\x1b') {
+      this.escapeTimer = setTimeout(() => {
+        this.pendingMouse = '';
+        this.handleKeys('\x1b');
+      }, 25);
+    }
+    let start = 0;
+    for (const match of data.matchAll(MOUSE_REPORT)) {
+      if (match.index > start) this.handleKeys(data.slice(start, match.index));
+      if (!this.closed && !this.prompt && !this.overlay) this.handleMouse(match);
+      start = match.index + match[0].length;
+    }
+    if (!this.closed && start < data.length) this.handleKeys(data.slice(start));
+  }
+
+  handleMouse([, button, col, row, action]) {
+    if (action !== 'M') return;
+    const { area, rects, shown } = this.layout;
+    if (!area || Number(row) >= this.screen.rows) return;
+    const x = Number(col) - 1 - area.x;
+    const y = Number(row) - 1 - area.y;
+    const index = rects.findIndex(r => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
+    const item = shown[index];
+    if (!item) return;
+    const code = Number(button) & ~28; // Ignore Shift, Alt and Ctrl modifiers.
+    if (code === 64 || code === 65) this.pane(item.kind, item.id).scrollBy(code === 64 ? 3 : -3);
+    else if (code === 0) {
+      this.focusKey = `${item.kind}:${item.id}`;
+      this.render();
+    }
+  }
+
+  handleKeys(data) {
     if (this.prompt) { for (const key of tokenize(data)) this.promptKey(key); return; }
     if (this.overlay && this.mode === 'normal' && !this.overlay.sticky) { this.overlay = null; this.render(); return; }
     let rest = data;
@@ -370,7 +411,7 @@ export class TerminalUI {
         rest = rest.slice(key.length);
         this.mode = 'normal';
         this.command(key);
-        if (this.prompt) { if (rest) this.handleInput(rest); return; }
+        if (this.prompt) { if (rest) this.handleKeys(rest); return; }
         this.render();
         continue;
       }
