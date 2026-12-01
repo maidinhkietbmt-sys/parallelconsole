@@ -37,7 +37,9 @@ export function isContained(base, target) {
 
 export function worktreePath(workspaceRoot, sessionId) {
   const base = worktreeBase(workspaceRoot);
-  const target = resolve(base, `session-${shortId(sessionId)}-${String(sessionId).replace(/[^A-Za-z0-9-]/g, '').slice(0, 36)}`);
+  // Kept short on purpose: Windows Git refuses worktrees whose metadata path passes 260 characters,
+  // which a full 36-character id pushed over the limit for repositories in deep folders.
+  const target = resolve(base, `s-${String(sessionId).replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase() || '00000000'}`);
   if (!isContained(base, target)) throw new GitError('Worktree path escapes the approved base directory.', 'PATH_ESCAPE');
   return target;
 }

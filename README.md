@@ -113,7 +113,7 @@ When you choose **Tạo Git worktree riêng cho mỗi phiên**, every session ge
 
 ```
 branch    pac/<task-slug>/<4-char-id>
-worktree  <workspace>/.parallel-ai-console/worktrees/session-<id>
+worktree  <workspace>/.parallel-ai-console/worktrees/s-<8-char-id>
 ```
 
 - The resolved path is checked to stay inside `.parallel-ai-console/worktrees` before Git runs.
