@@ -395,7 +395,7 @@ export class TerminalUI {
     if (!item) return;
     const code = Number(button) & ~28; // Ignore Shift, Alt and Ctrl modifiers.
     if (code === 64 || code === 65) this.pane(item.kind, item.id).scrollBy(code === 64 ? 3 : -3);
-    else if (code === 0) {
+    else if (code >= 0 && code <= 2) {
       this.focusKey = `${item.kind}:${item.id}`;
       this.render();
     }

@@ -107,9 +107,13 @@ test('terminal UI routes mouse events to panes without forwarding them to sessio
   assert.equal(ui.focusKey, 'session:second');
   assert.equal(pane.scroll, 0);
 
-  input.write(click + 'hello');
+  input.write(mouse(1, first));
+  assert.equal(ui.focusKey, 'session:first');
+  input.write('before' + mouse(2, second) + 'after');
+  assert.equal(ui.focusKey, 'session:second');
   assert.deepEqual(sent.filter(event => event.type === 'session.input'), [
-    { type: 'session.input', sessionId: 'second', runId: 'second', data: 'hello' },
+    { type: 'session.input', sessionId: 'first', runId: 'first', data: 'before' },
+    { type: 'session.input', sessionId: 'second', runId: 'second', data: 'after' },
   ]);
   ui.stop();
   assert.ok(screen.includes('\x1b[?1006l\x1b[?1000l'));

@@ -79,9 +79,17 @@ async function diffBase(cwd) {
   }
 }
 
-function untrackedDiff(cwd, file, flags = [], options = {}) {
+async function untrackedDiff(cwd, file, flags = [], options = {}) {
   // Git recognizes /dev/null as the missing side of a diff on Windows too.
-  return git(cwd, ['diff', '--no-index', ...flags, '--', '/dev/null', file], { ...options, okCodes: [0, 1] });
+  const isDash = file === '-';
+  // A bare dash means stdin to --no-index, even after the option separator.
+  const path = isDash ? './-' : file;
+  const pathFlags = isDash ? ['--no-color', '--src-prefix=a/', '--dst-prefix=b/'] : [];
+  const diff = await git(cwd, ['diff', '--no-index', ...flags, ...pathFlags, '--', '/dev/null', path], { ...options, okCodes: [0, 1] });
+  if (!isDash) return diff;
+  // git apply rejects the dot component in the paths emitted for ./-.
+  return diff.replace(/^diff --git a\/\.\/- b\/\.\/-$/m, 'diff --git a/- b/-')
+    .replace(/^\+\+\+ b\/\.\/-$/m, '+++ b/-');
 }
 
 export async function fileDiff(cwd, file) {

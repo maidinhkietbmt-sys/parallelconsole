@@ -82,12 +82,17 @@ test('untracked files in new directories are listed and diffed by full path', as
   commit();
   mkdirSync(join(cwd, 'new dir'));
   write('new dir/child.txt', 'nested content\n');
+  write('-', 'literal dash content\n');
 
-  assert.deepEqual((await status(cwd)).files, [{ path: 'new dir/child.txt', status: '??', untracked: true }]);
+  assert.deepEqual((await status(cwd)).files, [
+    { path: '-', status: '??', untracked: true },
+    { path: 'new dir/child.txt', status: '??', untracked: true },
+  ]);
   const result = await fileDiff(cwd, 'new dir/child.txt');
   assert.equal(result.untracked, true);
   assert.match(result.diff, /^new file mode /m);
   assert.match(result.diff, /^\+nested content$/m);
+  assert.match((await fileDiff(cwd, '-')).diff, /^\+literal dash content$/m);
 });
 
 test('the whole patch applies to a fresh clone of the base commit', async t => {
@@ -106,7 +111,7 @@ test('the whole patch applies to a fresh clone of the base commit', async t => {
   git('mv', '--', 'old name.txt', 'new name.txt');
   write('staged.txt', 'staged addition\n');
   git('add', '--', 'staged.txt');
-  write('-untracked.txt', 'untracked addition\n');
+  write('-', 'untracked addition\n');
 
   const { patch, files, bytes } = await workingTreePatch(cwd);
   assert.equal(files, 5);
