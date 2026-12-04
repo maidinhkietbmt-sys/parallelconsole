@@ -4,6 +4,15 @@ const SCRUB = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'OPENAI_
   'OPENAI_IDENTITY_TOKEN_FILE', 'OPENAI_FEDERATION_RULE_ID', 'OPENAI_BASE_URL', 'CODEX_HOME'];
 const EFFORTS = ['minimal', 'low', 'medium', 'high'];
 const BASE = ['-c', 'cli_auth_credentials_store="file"'];
+// Run modes map to Codex's own sandbox/approval flags. None of them disables the sandbox.
+// "workspace-write" lets an agent work unattended: it may only write inside its own working
+// directory (the session worktree) and never stops to ask.
+export const CODEX_MODES = {
+  'read-only': ['--sandbox', 'read-only', '--ask-for-approval', 'on-request'],
+  'on-request': ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'],
+  'approve-for-me': ['--approve-for-me'],
+  'workspace-write': ['--sandbox', 'workspace-write', '--ask-for-approval', 'never'],
+};
 
 export const codexAdapter = {
   id: 'codex',
@@ -13,7 +22,7 @@ export const codexAdapter = {
   authenticationIsolation: 'independent-config-directory',
   authNote: 'Each connection gets its own CODEX_HOME and file-based credential store. Sign in with the account you want for this connection.',
   supportedActions: ['run', 'login', 'deviceLogin', 'status', 'logout'],
-  options: { model: 'free', mode: null, effort: EFFORTS },
+  options: { model: 'free', mode: Object.keys(CODEX_MODES), effort: EFFORTS },
 
   detectExecutable({ connection, env }) {
     return locateExecutable('codex', { override: connection?.options?.executableOverride || env.PARALLEL_AI_CODEX || null, env });
@@ -28,6 +37,7 @@ export const codexAdapter = {
     const args = [...BASE];
     if (opts.model) args.push('-m', opts.model);
     if (opts.effort && EFFORTS.includes(opts.effort)) args.push('-c', `model_reasoning_effort="${opts.effort}"`);
+    if (opts.mode && Object.hasOwn(CODEX_MODES, opts.mode)) args.push(...CODEX_MODES[opts.mode]);
     return { args, prompt: prompt || null };
   },
   getLoginCommand({ mode }) { return { args: [...BASE, 'login', ...(mode === 'device' ? ['--device-auth'] : [])] }; },

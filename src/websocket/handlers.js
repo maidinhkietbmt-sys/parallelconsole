@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { broadcast, createNote, encodeSubmission, updateNote } from '../coordination/coordination-service.js';
-import { fileDiff, status as gitStatus } from '../git/git-service.js';
-import { createWorktree, plan as planWorktree, pruneWorktrees, removeWorktree } from '../git/worktree-service.js';
+import { fileDiff, status as gitStatus, workingTreePatch } from '../git/git-service.js';
+import { createWorktree, plan as planWorktree, pruneWorktrees, removeWorktree, slugify, worktreePathProblem } from '../git/worktree-service.js';
 import { describeProviders, getProvider, ISOLATION_LABELS } from '../providers/index.js';
 import { AppError } from '../sessions/session-manager.js';
 import { createWorkspace, refreshWorkspace } from '../workspaces/workspace-service.js';
@@ -48,6 +48,9 @@ export function createHandlers({ store, manager, config, emit, activity }) {
     activity: activity.list(),
   });
   const pushState = () => emit('app.state', snapshot());
+  manager.onWorkflowPhase = (session, workflow) => {
+    if (workflow.phase === 'approval') activity.add(`“${session.name}” đang chờ duyệt${workflow.detail ? `: ${workflow.detail}` : ''}`);
+  };
   const connectionUpdated = c => emit('connection.updated', { connection: publicConnection(c) });
 
   const need = (name, id, label) => {
@@ -157,6 +160,17 @@ export function createHandlers({ store, manager, config, emit, activity }) {
     return result;
   }
 
+  /** Full change set of a session as a patch. Used by the download route and by reviewer exports. */
+  async function exportPatch(sessionId) {
+    const session = need('sessions', sessionId, 'Session');
+    const workspace = need('workspaces', session.workspaceId, 'Workspace');
+    const cwd = session.worktreePath || workspace.rootPath;
+    if (!workspace.isGitRepository || !existsSync(cwd)) throw new AppError('NOT_GIT', 'This session does not run in a Git repository.');
+    const result = await workingTreePatch(cwd);
+    if (!result.patch) throw new AppError('NO_CHANGES', 'This session has no changes to export.');
+    return { ...result, session, sessionName: `${slugify(session.name)}-${session.id.slice(0, 8)}` };
+  }
+
   // Periodic changed-file count for running sessions.
   const gitTimer = setInterval(() => {
     const recent = Date.now() - 30000;
@@ -253,6 +267,8 @@ export function createHandlers({ store, manager, config, emit, activity }) {
       const problems = [];
       if (payload.isolate && !workspace.isGitRepository) problems.push('Workspace is not a Git repository.');
       if (payload.isolate && workspace.isGitRepository && !workspace.hasCommits) problems.push('Repository has no commits yet.');
+      const deep = payload.isolate && worktreePathProblem(workspace.rootPath);
+      if (deep) problems.push(deep);
       return {
         workspace: { rootPath: workspace.rootPath, isGitRepository: workspace.isGitRepository, defaultBranch: workspace.defaultBranch },
         problems,
@@ -364,6 +380,16 @@ export function createHandlers({ store, manager, config, emit, activity }) {
       const result = await fileDiff(session.worktreePath || workspace.rootPath, payload.file);
       return result;
     },
+    'session.exportDiff': async payload => {
+      const { patch, files, branch, bytes, session, sessionName } = await exportPatch(payload.sessionId);
+      const dir = join(config.dataDir, 'exports');
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const path = join(dir, `${sessionName}-${now().replace(/[:.]/g, '-')}.patch`);
+      // Read-only so a reviewer agent can read it but not "fix" the evidence in place.
+      writeFileSync(path, patch, { mode: 0o444 });
+      activity.add(`Patch exported for “${session.name}” (${files} file(s))`);
+      return { path, files, branch, bytes };
+    },
     'git.pruneWorktrees': async payload => {
       const workspace = need('workspaces', payload.workspaceId, 'Workspace');
       await pruneWorktrees(workspace.rootPath);
@@ -402,5 +428,5 @@ export function createHandlers({ store, manager, config, emit, activity }) {
     },
   };
 
-  return { handlers, snapshot, pushState, stop: () => clearInterval(gitTimer), encodeSubmission };
+  return { handlers, snapshot, pushState, stop: () => clearInterval(gitTimer), encodeSubmission, exportPatch };
 }

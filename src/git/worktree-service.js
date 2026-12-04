@@ -3,6 +3,16 @@ import { dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { git, GitError } from './git-service.js';
 
 export const WORKTREE_DIR = join('.parallel-ai-console', 'worktrees');
+
+// Inside a linked worktree, Git for Windows addresses the main repository by absolute path and
+// fails past ~260 characters ("'$GIT_DIR' too big"), so deep repositories cannot host worktrees.
+export const MAX_WINDOWS_ROOT = 150;
+const TOO_DEEP = 'The repository path is too long for Git worktrees on Windows (Git limits paths to 260 characters). Move the repository to a shorter folder such as C:\\code\\<name>, or run without isolated worktrees.';
+export function worktreePathProblem(workspaceRoot, platform = process.platform) {
+  return platform === 'win32' && workspaceRoot.length > MAX_WINDOWS_ROOT
+    ? `Repository path is ${workspaceRoot.length} characters long; Git worktrees on Windows need it under ${MAX_WINDOWS_ROOT}. Move it to a shorter folder, or turn off isolated worktrees.`
+    : null;
+}
 const SLUG_MAX = 40;
 
 export function slugify(title) {
@@ -37,7 +47,9 @@ export function isContained(base, target) {
 
 export function worktreePath(workspaceRoot, sessionId) {
   const base = worktreeBase(workspaceRoot);
-  const target = resolve(base, `session-${shortId(sessionId)}-${String(sessionId).replace(/[^A-Za-z0-9-]/g, '').slice(0, 36)}`);
+  // Kept short on purpose: Windows Git refuses worktrees whose metadata path passes 260 characters,
+  // which a full 36-character id pushed over the limit for repositories in deep folders.
+  const target = resolve(base, `s-${String(sessionId).replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase() || '00000000'}`);
   if (!isContained(base, target)) throw new GitError('Worktree path escapes the approved base directory.', 'PATH_ESCAPE');
   return target;
 }
@@ -68,14 +80,22 @@ export async function createWorktree(workspaceRoot, { branchName: branch, worktr
   if (!isContained(realpathSync(base), join(realpathSync(base), relative(base, target)))) throw new GitError('Worktree base resolves outside the workspace.', 'PATH_ESCAPE');
   ensureExcluded(workspaceRoot);
   await git(workspaceRoot, ['check-ref-format', '--branch', branch]);
-  await git(workspaceRoot, ['worktree', 'add', '-b', branch, '--', target, ...(baseRef ? [baseRef] : [])]);
+  // Pass the path relative to the repository (git runs there). With an absolute path, Git for
+  // Windows builds an absolute $GIT_DIR for the checkout and fails with "'$GIT_DIR' too big"
+  // once the repository sits more than ~200 characters deep.
+  try {
+    await git(workspaceRoot, ['worktree', 'add', '-b', branch, '--', relative(workspaceRoot, target), ...(baseRef ? [baseRef] : [])]);
+  } catch (error) {
+    if (/GIT_DIR' too big|Filename too long/i.test(error.message)) throw new GitError(TOO_DEEP, 'PATH_TOO_LONG');
+    throw error;
+  }
   return target;
 }
 
 export async function removeWorktree(workspaceRoot, target, { force = false } = {}) {
   const base = worktreeBase(workspaceRoot);
   if (!isContained(base, target)) throw new GitError('Refusing to remove a path outside the worktree base.', 'PATH_ESCAPE');
-  await git(workspaceRoot, ['worktree', 'remove', ...(force ? ['--force'] : []), '--', target]);
+  await git(workspaceRoot, ['worktree', 'remove', ...(force ? ['--force'] : []), '--', relative(workspaceRoot, target)]);
 }
 
 export async function listWorktrees(workspaceRoot) {

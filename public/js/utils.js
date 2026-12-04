@@ -53,7 +53,7 @@ export const PROVIDER_LETTER = { codex: 'CX', claude: 'CC', antigravity: 'AG', d
 export const providerMark = provider => h('span', { class: `pmark ${provider}`, 'aria-hidden': 'true', text: PROVIDER_LETTER[provider] || '?' });
 
 export const STATE_LABEL = {
-  draft: 'Nháp', queued: 'Xếp hàng', starting: 'Đang khởi động', running: 'Đang chạy', waiting_input: 'Chờ nhập',
+  draft: 'Nháp', queued: 'Xếp hàng', starting: 'Đang khởi động', running: 'Đang chạy', waiting_input: 'Chờ duyệt',
   stopping: 'Đang dừng', stopped: 'Đã dừng', exited: 'Hoàn tất', failed: 'Lỗi',
 };
 export const AUTH_LABEL = {
@@ -67,3 +67,5 @@ export const chip = (state, label) => h('span', { class: `chip ${state}` }, h('i
 export const ACTIVE = new Set(['starting', 'running', 'waiting_input', 'stopping']);
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const modKey = isMac ? '⌘' : 'Ctrl';
+/** Sessions that take typed input: running, or waiting for the user to approve something. */
+export const canInput = s => s.state === 'running' || s.state === 'waiting_input';

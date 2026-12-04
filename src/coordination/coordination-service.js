@@ -16,7 +16,9 @@ export function updateNote(store, { noteId, ...patch }) {
  * Write a user-reviewed message to each running target. All targets are validated
  * first; nothing is written if any target is stopped or stale.
  */
-export function broadcast(manager, store, targets, text) {
+export const ENTER_DELAY_MS = 200;
+
+export function broadcast(manager, store, targets, text, { enterDelayMs = ENTER_DELAY_MS } = {}) {
   const problems = [];
   for (const { sessionId, runId } of targets) {
     const session = store.get('sessions', sessionId);
@@ -27,13 +29,29 @@ export function broadcast(manager, store, targets, text) {
     else if (!['running', 'waiting_input'].includes(session.state)) problems.push(`${session.name}: cannot receive input (${session.state})`);
   }
   if (problems.length) throw new AppError('BROADCAST_REJECTED', `Broadcast not sent. ${problems.join('; ')}`);
-  for (const { sessionId, runId } of targets) manager.input(sessionId, runId, encodeSubmission(text));
+  const [body, enter] = submissionParts(text);
+  for (const { sessionId, runId } of targets) manager.input(sessionId, runId, body);
+  // Enter goes in a separate write. Codex and Claude Code treat a fast burst of input as a paste,
+  // so an Enter in the same write only adds to the draft instead of sending it.
+  const timer = setTimeout(() => {
+    for (const { sessionId, runId } of targets) { try { manager.input(sessionId, runId, enter); } catch { /* session ended meanwhile */ } }
+  }, enterDelayMs);
+  timer.unref?.();
   return targets.length;
 }
 
 /** Single line: typed text + Enter. Multi-line: bracketed paste so TUIs receive it as one message. */
 export function encodeSubmission(text) {
-  const normalized = text.replace(/\r\n?/g, '\n');
-  if (!normalized.includes('\n')) return normalized + '\r';
-  return `\x1b[200~${normalized}\x1b[201~\r`;
+  return submissionParts(text).join('');
+}
+
+/** [body, enter]: what to type, and the key that submits it (sent separately, after a short pause). */
+export function submissionParts(text) {
+  // Reviewed text is prose. Drop control characters (a pasted Ctrl-C or ESC could interrupt or
+  // drive the TUI) and any bracketed-paste markers that would end the paste block early.
+  const normalized = text.replace(/\r\n?/g, '\n')
+    .replace(/\x1b\[20[01]~/g, '')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+  if (!normalized.includes('\n')) return [normalized, '\r'];
+  return [`\x1b[200~${normalized}\x1b[201~`, '\r'];
 }

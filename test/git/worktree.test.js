@@ -4,7 +4,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileDiff, status } from '../../src/git/git-service.js';
-import { branchName, createWorktree, isContained, plan, removeWorktree, slugify, worktreeBase, worktreePath } from '../../src/git/worktree-service.js';
+import { branchName, createWorktree, isContained, plan, removeWorktree, slugify, worktreeBase, worktreePath, worktreePathProblem } from '../../src/git/worktree-service.js';
 import { tempDir } from '../helpers.js';
 
 test('slug is ASCII-safe, bounded and deterministic', () => {
@@ -24,6 +24,10 @@ test('containment check rejects escapes', () => {
   assert.equal(isContained(base, '/repo/other'), false);
   assert.equal(isContained(base, `${base}/../../x`), false);
   assert.equal(isContained(worktreeBase('/repo'), worktreePath('/repo', '../../evil')), true);
+  assert.match(worktreePath('/repo', 'ABCDEF12-3456-7890-abcd-ef1234567890'), /[\\/]s-abcdef12$/, 'short folder name');
+  assert.equal(worktreePathProblem('C:\\code\\app', 'win32'), null);
+  assert.match(worktreePathProblem(`C:\\${'x'.repeat(200)}`, 'win32'), /too long|characters/);
+  assert.equal(worktreePathProblem(`/${'x'.repeat(300)}`, 'linux'), null);
 });
 
 test('creates, inspects and removes a worktree', async () => {

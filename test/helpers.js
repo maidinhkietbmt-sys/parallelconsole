@@ -7,18 +7,23 @@ import { loadConfig } from '../src/config.js';
 
 export const tempDir = (prefix = 'pac-') => mkdtempSync(join(tmpdir(), prefix));
 
+const tokens = new Map(); // port -> access token of the app listening there
+
 export async function startApp(env = {}) {
   const dataDir = tempDir('pac-data-');
   const config = { ...loadConfig({ ...process.env, ...env }), dataDir, port: 0 };
   const app = createApp(config, { log: () => {} });
   const { port } = await app.listen();
   config.port = port;
-  return { app, config, port, dataDir };
+  tokens.set(port, app.token);
+  return { app, config, port, dataDir, token: app.token };
 }
 
 /** Minimal client speaking the v1 envelope. Host/Origin must be the configured loopback address. */
-export async function connectClient(port, realPort = port) {
-  const ws = new WebSocket(`ws://127.0.0.1:${realPort}/ws`, { headers: { Origin: `http://127.0.0.1:${port}`, Host: `127.0.0.1:${port}` } });
+export async function connectClient(port, realPort = port, token = tokens.get(port)) {
+  const headers = { Origin: `http://127.0.0.1:${port}`, Host: `127.0.0.1:${port}` };
+  if (token) headers.Cookie = `pac_token=${token}`;
+  const ws = new WebSocket(`ws://127.0.0.1:${realPort}/ws`, { headers });
   const events = [];
   const pending = new Map();
   const listeners = new Set();
