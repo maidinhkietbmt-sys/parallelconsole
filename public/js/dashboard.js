@@ -2,7 +2,8 @@ import { api } from './api.js';
 import { closeModal, openModal } from './modals.js';
 import { byId, changed, persist, providerOf, state, ui } from './store.js';
 import * as terminals from './terminals.js';
-import { ACTIVE, chip, elapsed, h, modKey, providerMark, ROLE_LABEL, shortPath, STATE_LABEL, toast } from './utils.js';
+import { phaseLine } from './workflow.js';
+import { ACTIVE, canInput, chip, elapsed, h, modKey, providerMark, ROLE_LABEL, shortPath, STATE_LABEL, toast } from './utils.js';
 
 const run = (promise, ok) => promise.then(r => { if (ok) toast(ok); return r; }).catch(error => { toast(error.message, 'error'); });
 
@@ -64,7 +65,7 @@ function toolbar() {
     h('button', { class: `button small button-secondary${ui.tall ? ' on' : ''}`, type: 'button', 'aria-pressed': String(ui.tall), onclick: () => { ui.tall = !ui.tall; persist('tall'); changed(); } }, '↕ Cao'),
     h('span', { class: 'sep' }),
     h('button', { class: 'button small button-secondary', type: 'button', disabled: !selected.some(s => !ACTIVE.has(s.state)), onclick: () => selected.filter(s => !ACTIVE.has(s.state)).forEach(s => startSession(s.id)) }, `▶ Chạy mục chọn${selected.length ? ` (${selected.length})` : ''}`),
-    h('button', { class: 'button small button-secondary', type: 'button', disabled: !selected.some(s => s.state === 'running'), onclick: () => selected.filter(s => s.state === 'running').forEach(s => stopSession(s.id)) }, '■ Dừng mục chọn'),
+    h('button', { class: 'button small button-secondary', type: 'button', disabled: !selected.some(s => canInput(s)), onclick: () => selected.filter(s => canInput(s)).forEach(s => stopSession(s.id)) }, '■ Dừng mục chọn'),
     h('button', { class: 'button small button-secondary', type: 'button', onclick: () => openBroadcast() }, '⇶ Phát lệnh'),
     h('button', { class: 'button small button-secondary', type: 'button', onclick: () => { const all = visibleSessions(); const allOn = all.every(s => ui.selected.has(s.id)); all.forEach(s => allOn ? ui.selected.delete(s.id) : ui.selected.add(s.id)); changed(); } }, 'Chọn tất cả'),
     h('span', { class: 'spacer' }),
@@ -111,6 +112,7 @@ function sessionCard(s) {
     workspace?.isGitRepository ? h('span', { title: 'Số file thay đổi (cập nhật mỗi 15 giây khi đang chạy)', text: `± ${s.git?.changedCount ?? '?'} file` }) : h('span', { text: 'không phải Git' }),
     s.git?.dirty ? h('span', { class: 'dirty', text: '● chưa commit' }) : null,
     !active && s.exitCode !== null && s.exitCode !== undefined ? h('span', { text: `exit ${s.exitCode}` }) : null),
+  h('div', { class: 'phase-slot' }, phaseLine(s)),
   termWrap,
   h('div', { class: 'card-foot' },
     active
@@ -127,7 +129,7 @@ function sessionCard(s) {
   card.addEventListener('focusin', () => { if (ui.focusedSession !== s.id) { ui.focusedSession = s.id; } });
   card._mountTerminal = () => {
     if (s.runId || terminals.has('session', s.id)) {
-      terminals.setRun('session', s.id, s.runId, s.state === 'running' || s.state === 'waiting_input');
+      terminals.setRun('session', s.id, s.runId, canInput(s));
       terminals.mount('session', s.id, termHost);
     }
   };
@@ -187,15 +189,23 @@ export function renderDashboard(main, { onNewConnection, onNewTask, onDemo }) {
           h('span', { class: 'meta', text: `${workspace?.name ?? '—'} · ${list.length} phiên · ${runningCount} đang chạy` }),
           task?.labels?.length ? h('span', { class: 'meta', text: task.labels.map(l => `#${l}`).join(' ') }) : null,
           h('span', { style: 'flex:1' }),
-          h('button', { class: 'button small button-secondary', type: 'button', onclick: () => openBroadcast(list.filter(s => s.state === 'running').map(s => s.id), taskId) }, '⇶ Phát lệnh cho nhóm')),
+          h('button', { class: 'button small button-secondary', type: 'button', onclick: () => openBroadcast(list.filter(s => canInput(s)).map(s => s.id), taskId) }, '⇶ Phát lệnh cho nhóm')),
         collapsed ? null : grid(list.map(sessionCard)));
     });
   // The view is rebuilt on every change; keep the caret in the search box while typing.
   const search = document.activeElement?.id === 'session-search' ? document.activeElement : null;
+  const typingIn = document.activeElement?.closest?.('.card')?.dataset.session;
   const caret = search ? [search.selectionStart, search.selectionEnd] : null;
   main.replaceChildren(head, statStrip(), toolbar(), ...(sections.length ? sections : [h('p', { class: 'hint', text: 'Không có phiên nào khớp bộ lọc.' })]));
   if (caret) { const next = main.querySelector('#session-search'); next?.focus({ preventScroll: true }); next?.setSelectionRange(...caret); }
   for (const card of main.querySelectorAll('.card')) card._mountTerminal?.();
+  // Moving a terminal into its rebuilt card drops keyboard focus; give it back.
+  const focusId = ui.focusTerminal ?? (caret ? null : typingIn);
+  ui.focusTerminal = null;
+  if (focusId) {
+    terminals.focus('session', focusId);
+    main.querySelector(`.card[data-session="${focusId}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 /** Counts by outcome; each tile toggles the state filter. */
@@ -224,7 +234,7 @@ export function tickElapsed() {
 
 /** Reviewed broadcast: user sees targets and exact message before sending. */
 export function openBroadcast(preselected = null, taskId = null) {
-  const running = state.sessions.filter(s => s.state === 'running' && s.runId);
+  const running = state.sessions.filter(s => canInput(s) && s.runId);
   const initial = new Set(preselected ?? [...ui.selected].filter(id => running.some(s => s.id === id)));
   const text = h('textarea', { rows: 6, placeholder: 'Tin nhắn gửi tới các phiên được chọn…', 'aria-label': 'Nội dung phát lệnh', autofocus: true });
   const preview = h('pre', { class: 'block', 'aria-live': 'polite' });

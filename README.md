@@ -14,6 +14,7 @@ Parallel AI Console is a local-first browser dashboard that launches, observes, 
 - **Tasks and task groups**: one prompt is assigned to several connections, each with a role (implementer, reviewer, tester, planner, debugger).
 - **Git worktree isolation**: every session can get its own branch `pac/<task-slug>/<id>` and its own worktree. You see the exact branch and path before anything is created.
 - **Live terminals**: xterm.js terminals with output replay after a browser reload, a persistent per-session log, and logs you can download.
+- **Workflow view**: what every agent is doing right now. The server reads each agent's own screen (Codex and Claude Code markers) and shows the phase (working, **waiting for your approval**, idle, ended) with time in phase, the command being run or waiting for approval, files edited with `+/-` line counts, and a timeline of the latest steps. A session waiting for approval moves to the `waiting_input` state, so every view sees it; the dashboard card shows the same phase line, and **Mở terminal để duyệt** jumps to its terminal. Nothing is sent to the agent. Try it with the demo: type `work` in a demo terminal.
 - **Inspector**: Overview, Changes (Git status, changed files, file-level diff), Coordination (notes and handoffs) and Log.
 - **Reviewed coordination**: broadcast and handoff always show the targets and the final text before anything is written to a terminal. Agents never read each other's terminals.
 - **Patch export**: download a session's whole change set (including new files) as a `.patch` for `git apply`, or write it to a read-only file and hand it to a reviewer session in one step.
@@ -69,6 +70,7 @@ Keys go straight to the focused pane, including `Ctrl+C`. Press `Ctrl+B`, then:
 | `z` | Zoom the focused pane |
 | `PgUp` `PgDn` or `[` `]` | Scroll the focused pane's history |
 | `f` | Show only running sessions |
+| `t` | Workflow board: each agent's phase, current command, counts and latest steps (live) |
 | `w` | Open the web dashboard |
 | `Ctrl+B` | Send a literal `Ctrl+B` |
 | Mouse | Click a pane to focus it, wheel to scroll its history (hold `Shift` to select text in most terminals) |
@@ -199,7 +201,9 @@ browser (public/js/*)  ──WebSocket v1──▶  src/websocket/handlers.js
          ┌────────────────────┬───────────────┼──────────────────┬───────────────────┐
   providers/* adapters   sessions/session-manager   git/*   coordination/*   storage + migrations
   (command, env, status)  (node-pty, ring buffer,  (status,  (notes, reviewed  (state.json, atomic)
-                           logs, state machine)    diff,     broadcast)
+                           logs, state machine,
+                           workflow: phase + steps
+                           read from the screen)    diff,     broadcast)
                                                    worktrees)
 ```
 
@@ -231,7 +235,7 @@ Parallel AI Console là dashboard chạy trên máy của bạn để mở và t
 
 **Chạy nhanh:** `npm ci`, rồi `npm run start:open` (trình duyệt tự mở), rồi bấm **Chạy demo**. Nếu dùng `npm start`, hãy mở đường dẫn có `?token=…` được in ra. Chỉ cần mở một lần, sau đó trình duyệt nhớ token bằng cookie.
 
-**Chạy trong terminal (không cần trình duyệt):** `npm run tui:demo` để thử, hoặc `npm run tui` trong thư mục dự án. Mỗi phiên là một ô, giống tmux. Mọi phím (kể cả Ctrl+C) đi vào ô đang chọn. Nhấn **Ctrl+B** rồi:
+**Chạy trong terminal (không cần trình duyệt):** `npm run tui:demo` để thử, hoặc `npm run tui` trong thư mục dự án. Mỗi phiên là một ô, giống tmux. Tên ô cho biết agent đang làm, đang **chờ bạn duyệt** hay đang rảnh, và viền dưới hiện lệnh đang chạy. Mọi phím (kể cả Ctrl+C) đi vào ô đang chọn. Nhấn **Ctrl+B** rồi:
 - `n`: task mới
 - `c`: kết nối mới
 - `d`: demo
@@ -239,6 +243,7 @@ Parallel AI Console là dashboard chạy trên máy của bạn để mở và t
 - `b`: phát lệnh
 - `Tab` hoặc mũi tên: chuyển ô
 - `z`: phóng to
+- `t`: workflow (agent nào đang làm gì, đang chờ duyệt lệnh nào)
 - `PgUp`: cuộn
 - `?`: trợ giúp
 - `q`: thoát

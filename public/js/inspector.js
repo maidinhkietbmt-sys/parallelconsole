@@ -2,7 +2,8 @@ import { api } from './api.js';
 import { closeModal, confirmModal, openModal } from './modals.js';
 import { byId, changed, state, ui } from './store.js';
 import { renderDiff } from './git.js';
-import { ACTIVE, chip, elapsed, h, providerMark, ROLE_LABEL, STATE_LABEL, stripAnsi, timeAgo, toast } from './utils.js';
+import { phaseLine, timeline as workflowTimeline } from './workflow.js';
+import { ACTIVE, canInput, chip, elapsed, h, providerMark, ROLE_LABEL, STATE_LABEL, stripAnsi, timeAgo, toast } from './utils.js';
 
 const run = (p, ok) => p.then(r => { if (ok) toast(ok); return r; }).catch(e => { toast(e.message, 'error'); });
 const NOTE_KIND = { brief: 'Task brief', decision: 'Quyết định', test: 'Kết quả test', review: 'Review', handoff: 'Bàn giao', broadcast: 'Phát lệnh' };
@@ -75,8 +76,9 @@ function overview(body, s, c) {
       s.pid ? h('dt', { text: 'PID' }) : null, s.pid ? h('dd', { class: 'mono', text: String(s.pid) }) : null),
     s.note ? h('div', { class: 'note-box', text: s.note }) : null,
     h('section', {}, h('h3', { text: 'Dòng thời gian' }), h('div', { class: 'timeline' }, timeline.map(([k, t]) => h('div', {}, h('span', { class: 'muted', text: `${k}: ` }), timeAgo(t))))),
+    s.workflow ? h('section', {}, h('h3', { text: 'Workflow' }), phaseLine(s), workflowTimeline(s.workflow, 30)) : null,
     h('div', { class: 'actions' },
-      s.state === 'running' ? h('button', { class: 'button small button-secondary', type: 'button', onclick: () => sendPrompt(s, `Task: ${task?.title}\n\n${task?.description ?? ''}`.trim(), 'Gửi lại prompt task') }, 'Gửi prompt task') : null,
+      canInput(s) ? h('button', { class: 'button small button-secondary', type: 'button', onclick: () => sendPrompt(s, `Task: ${task?.title}\n\n${task?.description ?? ''}`.trim(), 'Gửi lại prompt task') }, 'Gửi prompt task') : null,
       !ACTIVE.has(s.state) ? h('button', { class: 'button small button-secondary', type: 'button', onclick: () => run(api.request('session.archive', { sessionId: s.id, archived: !s.archived }), s.archived ? 'Đã bỏ lưu trữ' : 'Đã lưu trữ phiên') }, s.archived ? 'Bỏ lưu trữ' : 'Lưu trữ phiên') : null,
       !ACTIVE.has(s.state) ? h('button', { class: 'button small button-danger', type: 'button', onclick: () => removeSession(s) }, 'Xóa phiên…') : null));
 }
@@ -153,7 +155,7 @@ function coordination(body, s) {
     h('p', { class: 'hint', text: 'Điều phối do người dùng kiểm soát. Không có nội dung nào được chuyển giữa các agent nếu bạn chưa xem và bấm gửi.' }),
     h('div', { class: 'actions' },
       h('button', { class: 'button small button-primary', type: 'button', onclick: () => noteEditor(s, { kind: 'decision', title: '', body: '' }) }, '＋ Ghi chú'),
-      h('button', { class: 'button small button-secondary', type: 'button', onclick: () => window.dispatchEvent(new CustomEvent('pac:broadcast', { detail: { ids: state.sessions.filter(x => x.taskId === s.taskId && x.state === 'running').map(x => x.id), taskId: s.taskId } })) }, '⇶ Phát lệnh cho task')),
+      h('button', { class: 'button small button-secondary', type: 'button', onclick: () => window.dispatchEvent(new CustomEvent('pac:broadcast', { detail: { ids: state.sessions.filter(x => x.taskId === s.taskId && canInput(x)).map(x => x.id), taskId: s.taskId } })) }, '⇶ Phát lệnh cho task')),
     h('h3', { text: `Ghi chú của “${task?.title ?? ''}”` }),
     notes.length ? h('div', { style: 'display:grid;gap:8px' }, notes.map(n => h('article', { class: 'note' },
       h('header', {}, h('span', { class: 'chip', text: NOTE_KIND[n.kind] ?? n.kind }), h('b', { text: n.title }), h('span', { class: 'hint', text: timeAgo(n.createdAt) })),
@@ -189,7 +191,7 @@ function noteEditor(s, note) {
 
 /** Handoff: user picks a running destination and edits the complete final prompt before it is sent. */
 function handoff(taskId, note, excludeSessionId = null) {
-  const running = state.sessions.filter(x => x.state === 'running' && x.runId && x.id !== excludeSessionId);
+  const running = state.sessions.filter(x => canInput(x) && x.runId && x.id !== excludeSessionId);
   if (!running.length) { toast('Không có phiên nào đang chạy để nhận.', 'error'); return; }
   let target = running.find(x => x.taskId === taskId && x.role === 'reviewer') ?? running.find(x => x.role === 'reviewer') ?? running[0];
   const text = h('textarea', { rows: 12, value: `${note.title}\n\n${note.body}` });
@@ -242,5 +244,5 @@ function log(body, s) {
 
 export function openSendPrompt(sessionId) {
   const s = byId('sessions', sessionId);
-  if (s?.state === 'running') sendPrompt(s, '', 'Gửi prompt tới phiên');
+  if (s && canInput(s)) sendPrompt(s, '', 'Gửi prompt tới phiên');
 }

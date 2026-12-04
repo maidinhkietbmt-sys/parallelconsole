@@ -48,6 +48,9 @@ export function createHandlers({ store, manager, config, emit, activity }) {
     activity: activity.list(),
   });
   const pushState = () => emit('app.state', snapshot());
+  manager.onWorkflowPhase = (session, workflow) => {
+    if (workflow.phase === 'approval') activity.add(`“${session.name}” đang chờ duyệt${workflow.detail ? `: ${workflow.detail}` : ''}`);
+  };
   const connectionUpdated = c => emit('connection.updated', { connection: publicConnection(c) });
 
   const need = (name, id, label) => {

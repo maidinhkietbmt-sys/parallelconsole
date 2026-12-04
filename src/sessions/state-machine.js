@@ -1,4 +1,4 @@
-// waiting_input is part of the model but never set: no CLI gives a reliable explicit signal yet.
+// waiting_input: the agent's screen shows an approval prompt (see workflow.js).
 export const TRANSITIONS = {
   draft: ['queued'],
   queued: ['starting', 'draft'],

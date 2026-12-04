@@ -162,6 +162,17 @@ test('terminal UI drives real demo sessions end to end', async t => {
   input.write('xin chao\r');
   await waitFor(() => plain(screen).includes('Đã nhận') && plain(screen).includes('xin chao'), 'echo from the focused session');
 
+  // Workflow: the pane title shows the phase, Ctrl+B t lists what each agent is doing.
+  input.write('work\r');
+  await waitFor(() => ui.state.sessions.find(s => s.id === focused.id).state === 'waiting_input', 'approval detected');
+  await waitFor(() => plain(screen).includes('Chờ bạn duyệt') && plain(screen).includes('⏸ git status --short'), 'phase in the pane title and the command on its border');
+  input.write('\x02t');
+  await waitFor(() => ui.overlay?.title.startsWith('Workflow') && plain(screen).includes('lần duyệt'), 'workflow board');
+  input.write('x'); // any key closes the board
+  assert.equal(ui.overlay, null);
+  input.write('y\r');
+  await waitFor(() => ui.state.sessions.find(s => s.id === focused.id).state === 'running', 'approved, back to running');
+
   // Ctrl+B Tab moves focus; Ctrl+B s stops the focused session.
   input.write('\x02\t');
   await waitFor(() => ui.focused().id !== focused.id, 'focus moved');

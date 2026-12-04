@@ -17,7 +17,7 @@ const STATIC = new Map([
   ['/xterm.js', ['node_modules/@xterm/xterm/lib/xterm.js', 'text/javascript']],
   ['/xterm.css', ['node_modules/@xterm/xterm/css/xterm.css', 'text/css']],
   ['/fit.js', ['node_modules/@xterm/addon-fit/lib/addon-fit.js', 'text/javascript']],
-  ...['app', 'api', 'store', 'terminals', 'dashboard', 'connections', 'tasks', 'git', 'modals', 'command-palette', 'utils', 'inspector', 'views']
+  ...['app', 'api', 'store', 'terminals', 'dashboard', 'connections', 'tasks', 'git', 'modals', 'command-palette', 'utils', 'inspector', 'views', 'workflow']
     .map(name => [`/js/${name}.js`, [`public/js/${name}.js`, 'text/javascript']]),
 ]);
 

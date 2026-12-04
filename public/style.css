@@ -294,3 +294,44 @@ dialog::backdrop { background: #000c; }
 @keyframes pac-flash-bad { from { box-shadow: 0 0 0 3px var(--danger); } to { box-shadow: 0 0 0 0 transparent; } }
 @media (prefers-reduced-motion: reduce) { .card.just-finished, .card.just-failed { animation: none; } }
 @media (max-width: 700px) { .toolbar input[type="search"] { width: 100%; } .stats .stat { flex: 1 1 40%; } }
+
+/* Workflow: what each agent is doing */
+.phase-slot:empty { display: none; }
+.phase-line { display: flex; align-items: center; gap: 8px; margin: 0 11px 8px; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-raised); font-size: 12px; min-width: 0; }
+.phase-line b { font-weight: 700; white-space: nowrap; }
+.phase-line .mono { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.phase-line code, .wf-detail { font: 11.5px var(--mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.phase-line.working, .wf-phase.working { color: var(--success); }
+.phase-line.approval, .wf-phase.approval { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 55%, transparent); background: color-mix(in srgb, var(--warning) 10%, var(--surface)); }
+.phase-line.idle, .wf-phase.idle, .wf-phase.ended { color: var(--muted); }
+.phase-line.starting, .wf-phase.starting { color: var(--accent); }
+.phase-line.working .phase-icon, .wf-phase.working .phase-icon { display: inline-block; animation: wf-spin 2.4s linear infinite; }
+@keyframes wf-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .phase-line.working .phase-icon, .wf-phase.working .phase-icon { animation: none; } }
+.stat.warn { border-color: var(--warning); } .stat.warn b { color: var(--warning); }
+.wf-lanes { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.wf-lane { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); min-width: 0; }
+.wf-lane.approval { border-color: var(--warning); box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 40%, transparent); }
+.wf-lane.ended { opacity: .85; }
+.wf-lane header { display: flex; align-items: center; gap: 9px; }
+.wf-lane header .grow { flex: 1; min-width: 0; }
+.wf-lane h3 { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-lane .sub { color: var(--muted); font-size: 11.5px; }
+.wf-phase { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 6px 9px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-raised); }
+.wf-phase .mono { margin-left: auto; font-size: 11.5px; color: var(--muted); }
+.wf-detail { display: block; padding: 6px 9px; border-radius: 6px; background: var(--terminal); color: #d6dde6; }
+.wf-stats { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); }
+.wf-stats b { color: var(--text); font-family: var(--mono); }
+.add { color: var(--success); } .del { color: var(--danger); }
+.wf-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 11.5px; }
+.wf-files li { display: flex; gap: 8px; min-width: 0; }
+.wf-files .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.wf-timeline { list-style: none; margin: 0; padding: 0 0 0 4px; display: grid; gap: 0; border-left: 1px solid var(--border); }
+.wf-timeline .step { display: grid; grid-template-columns: 20px auto 1fr; align-items: baseline; gap: 7px; padding: 3px 0 3px 8px; font-size: 12px; position: relative; min-width: 0; }
+.wf-timeline .step-icon { font: 700 11px var(--mono); text-align: center; color: var(--muted); }
+.wf-timeline time { font-size: 10.5px; color: var(--muted); }
+.wf-timeline .step-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-family: var(--mono); font-size: 11.5px; }
+.wf-timeline .step.edit .step-icon { color: var(--accent); }
+.wf-timeline .step.run .step-icon { color: var(--success); }
+.wf-timeline .step.approval .step-icon, .wf-timeline .step.approval .step-text { color: var(--warning); }
+.wf-timeline .step.start .step-text, .wf-timeline .step.end .step-text { font-family: inherit; color: var(--muted); }

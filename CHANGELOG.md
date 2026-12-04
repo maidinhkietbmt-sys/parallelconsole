@@ -25,6 +25,8 @@
 Part of this release was made by running Parallel AI Console on its own repository: three Codex sessions worked in parallel, with Claude as orchestrator reviewing and approving each command. Their work: TUI mouse support, the persistent activity feed, and the Git edge-case fixes. The run itself exposed the worktree path-length, Enter-submission and Codex run-mode issues fixed below.
 
 ### Features
+- **Workflow view** (web) and **Ctrl+B t** (TUI): what each agent is doing right now, read by the server from the agent's own screen: phase (working, waiting for your approval, idle, ended) and time in it, the command running or waiting for approval, files edited with line counts, and a timeline of steps. A session showing an approval prompt is now `waiting_input` ("Chờ duyệt"), and the activity feed records it. Dashboard cards and TUI pane titles show the phase. The demo agent has a `work` command that acts like a coding agent, approval prompt included.
+- Typing into a terminal keeps focus when the dashboard re-renders; workflow updates patch the card in place.
 - Codex run modes (`read-only`, `on-request`, `approve-for-me`, `workspace-write`); none disables the sandbox.
 - TUI mouse support: click to focus a pane, wheel to scroll it. Mouse reports never reach agent sessions.
 - The activity feed is saved to `activity.jsonl` and survives restarts.

@@ -7,7 +7,8 @@ import { initModals, isOpen } from './modals.js';
 import { byId, changed, persist, state, subscribe, ui, upsert } from './store.js';
 import * as terminals from './terminals.js';
 import { openTaskModal, renderTasks } from './tasks.js';
-import { $, $$, ACTIVE, h, toast } from './utils.js';
+import { $, $$, ACTIVE, canInput, h, toast } from './utils.js';
+import { phaseLine, renderWorkflow, tickWorkflow } from './workflow.js';
 import { applyTheme, nextTheme, renderActivity, renderSettings, renderWorkspaces, THEMES } from './views.js';
 
 let focusConnection = null;
@@ -16,6 +17,7 @@ const main = $('#main');
 function navigate(view, extra = {}) {
   ui.view = view;
   focusConnection = extra.focus ?? null;
+  ui.focusTerminal = extra.focusTerminal ?? null; // focused once the dashboard has mounted it
   if (matchMedia('(max-width: 900px)').matches) document.body.classList.remove('sidebar-open');
   changed();
   main.focus({ preventScroll: true });
@@ -44,14 +46,16 @@ function render() {
 
   // Preserve scroll position across re-renders of the same view
   const scroll = main.scrollTop;
+  const jumping = ui.view === 'dashboard' && ui.focusTerminal; // the dashboard scrolls to that card itself
   const opts = { onNewConnection: () => openConnectionModal(), onNewTask: () => openTaskModal(), onDemo: runDemo };
   if (ui.view === 'dashboard') renderDashboard(main, opts);
   else if (ui.view === 'tasks') renderTasks(main, openInspector);
   else if (ui.view === 'connections') { renderConnections(main, focusConnection); focusConnection = null; }
   else if (ui.view === 'workspaces') renderWorkspaces(main);
+  else if (ui.view === 'workflow') renderWorkflow(main, openInspector);
   else if (ui.view === 'activity') renderActivity(main);
   else if (ui.view === 'settings') renderSettings(main);
-  main.scrollTop = scroll;
+  if (!jumping) main.scrollTop = scroll;
   renderInspector($('#inspector'));
 }
 
@@ -68,9 +72,19 @@ api.on('app.state', snapshot => {
   for (const id of [...ui.selected]) if (!byId('sessions', id)) ui.selected.delete(id);
   changed();
 });
+const withoutWorkflow = ({ workflow, updatedAt, ...rest }) => JSON.stringify(rest);
 api.on('session.updated', ({ session }) => {
-  const before = byId('sessions', session.id)?.state;
+  const previous = byId('sessions', session.id);
+  const before = previous?.state;
   upsert('sessions', session);
+  // Workflow-only updates arrive several times a second while an agent works. On the dashboard,
+  // patch the card's phase line in place: a full re-render would move the terminals and drop focus.
+  if (previous && ui.view === 'dashboard' && withoutWorkflow(previous) === withoutWorkflow(session)) {
+    const line = $(`.card[data-session="${session.id}"] .phase-slot`);
+    if (line) line.replaceChildren(...[phaseLine(session)].filter(Boolean));
+    if (ui.inspector?.sessionId === session.id) renderInspector($('#inspector'));
+    return;
+  }
   if (before && ACTIVE.has(before) && (session.state === 'exited' || session.state === 'failed')) notifyFinished(session);
   changed();
 });
@@ -127,9 +141,9 @@ setCommands(() => {
     { label: 'Kết nối mới', group: 'Tạo', run: () => openConnectionModal() },
     { label: 'Chạy demo (4 phiên)', group: 'Tạo', run: runDemo },
     { label: 'Phát lệnh tới phiên đã chọn', group: 'Điều phối', run: () => openBroadcast() },
-    ...['dashboard', 'tasks', 'connections', 'workspaces', 'activity', 'settings'].map(v => ({ label: `Đi tới ${$(`#nav [data-view="${v}"]`).textContent.trim()}`, group: 'Điều hướng', run: () => navigate(v) })),
+    ...['dashboard', 'workflow', 'tasks', 'connections', 'workspaces', 'activity', 'settings'].map(v => ({ label: `Đi tới ${$(`#nav [data-view="${v}"]`).textContent.trim()}`, group: 'Điều hướng', run: () => navigate(v) })),
     ...[1, 2, 3, 4].map(n => ({ label: `Bố cục ${n} cột`, group: 'Bố cục', hint: `Alt+${n}`, run: () => setCols(n) })),
-    { label: 'Dừng mọi phiên đang chạy', group: 'Phiên', run: () => state.sessions.filter(s => s.state === 'running').forEach(s => stopSession(s.id)) },
+    { label: 'Dừng mọi phiên đang chạy', group: 'Phiên', run: () => state.sessions.filter(s => canInput(s)).forEach(s => stopSession(s.id)) },
     { label: 'Đổi chủ đề (hệ thống / đen / slate / sáng)', group: 'Giao diện', run: () => $('#theme').click() },
     { label: 'Tìm phiên', group: 'Điều hướng', hint: '/', run: () => { navigate('dashboard'); setTimeout(() => $('#session-search')?.focus(), 30); } },
     { label: 'Chỉ hiện phiên lỗi', group: 'Bộ lọc', run: () => { ui.filters.state = 'failed'; persist('filters'); navigate('dashboard'); } },
@@ -140,7 +154,7 @@ setCommands(() => {
     const t = byId('tasks', s.taskId);
     const name = `${c?.name ?? '?'} · ${t?.title ?? ''}`;
     cmds.push({ label: `Chi tiết: ${name}`, group: 'Phiên', run: () => openInspector(s.id, 'overview') });
-    if (s.state === 'running') {
+    if (canInput(s)) {
       cmds.push({ label: `Dừng: ${name}`, group: 'Phiên', run: () => stopSession(s.id) });
       cmds.push({ label: `Gửi prompt: ${name}`, group: 'Phiên', run: () => openSendPrompt(s.id) });
       cmds.push({ label: `Focus terminal: ${name}`, group: 'Phiên', run: () => { navigate('dashboard'); setTimeout(() => terminals.focus('session', s.id), 80); } });
@@ -173,6 +187,6 @@ document.addEventListener('fullscreenchange', () => setTimeout(terminals.refit, 
 applyTheme();
 initModals();
 subscribe(render);
-setInterval(tickElapsed, 1000);
+setInterval(() => { tickElapsed(); tickWorkflow(); }, 1000);
 changed();
 connect();

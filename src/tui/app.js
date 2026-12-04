@@ -6,10 +6,25 @@ const MOUSE_REPORT = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
 const ACTIVE = new Set(['starting', 'running', 'waiting_input', 'stopping']);
 const INPUT = new Set(['running', 'waiting_input']);
 const STATE_LABEL = {
-  draft: 'Nháp', queued: 'Xếp hàng', starting: 'Đang khởi động', running: 'Đang chạy', waiting_input: 'Chờ nhập',
+  draft: 'Nháp', queued: 'Xếp hàng', starting: 'Đang khởi động', running: 'Đang chạy', waiting_input: 'Chờ duyệt',
   stopping: 'Đang dừng', stopped: 'Đã dừng', exited: 'Hoàn tất', failed: 'Lỗi',
 };
 const STATE_STYLE = { running: '38;5;78', waiting_input: '38;5;221', starting: '38;5;221', queued: '38;5;221', stopping: '38;5;221', failed: '38;5;203', exited: '38;5;245', stopped: '38;5;245', draft: '38;5;245' };
+// Workflow phases read by the server from each agent's screen (src/sessions/workflow.js).
+const PHASE = {
+  starting: ['◌', 'Đang khởi động', '38;5;39'], working: ['⚙', 'Đang làm', '38;5;78'], approval: ['⏸', 'Chờ bạn duyệt', '38;5;221;1'],
+  idle: ['☕', 'Rảnh, chờ lệnh', '38;5;245'], ended: ['■', 'Đã kết thúc', '38;5;245'],
+};
+const STEP_ICON = { start: '▶', end: '■', run: '$', edit: '✎', explore: '⌕', web: '⌁', tool: '◆', approval: '⏸' };
+function phaseOf(s) {
+  if (!ACTIVE.has(s.state)) return null;
+  if (s.state === 'starting') return 'starting';
+  return s.workflow?.phase && s.workflow.phase !== 'ended' ? s.workflow.phase : 'working';
+}
+function since(iso) {
+  const s = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${Math.floor(s / 3600)}h${String(Math.floor(s / 60) % 60).padStart(2, '0')}m`;
+}
 const PROVIDER = { codex: ['CX', '38;5;36'], claude: ['CC', '38;5;173'], antigravity: ['AG', '38;5;111'], demo: ['DM', '38;5;141'] };
 const ROLES = { i: 'implementer', r: 'reviewer', t: 'tester', p: 'planner', d: 'debugger', '-': 'none', n: 'none' };
 const ROLE_CYCLE = ['implementer', 'reviewer', 'tester', 'planner', 'debugger'];
@@ -315,9 +330,16 @@ export class TerminalUI {
       const [mark, markStyle] = PROVIDER[c?.provider] ?? ['??', S.dim];
       tx = sc.text(tx, y, ` ${number} `, isFocused ? S.key : S.dim);
       tx = sc.text(tx, y, ` ${mark} `, `${markStyle};1`);
-      tx = sc.text(tx, y, '● ', STATE_STYLE[s.state] ?? '');
+      const phase = phaseOf(s);
       const time = elapsed(s.startedAt, ACTIVE.has(s.state) ? null : s.endedAt);
-      title = `${this.sessionName(s)} · ${STATE_LABEL[s.state] ?? s.state}${time ? ` · ${time}` : ''}${s.branchName ? ` · ⎇ ${s.branchName}` : ''} `;
+      if (phase) {
+        const [icon, label, style] = PHASE[phase];
+        tx = sc.text(tx, y, `${icon} ${label}${s.workflow?.since ? ` ${since(s.workflow.since)}` : ''} `, style);
+        title = `· ${this.sessionName(s)}${time ? ` · ${time}` : ''}${s.branchName ? ` · ⎇ ${s.branchName}` : ''} `;
+      } else {
+        tx = sc.text(tx, y, '● ', STATE_STYLE[s.state] ?? '');
+        title = `${this.sessionName(s)} · ${STATE_LABEL[s.state] ?? s.state}${time ? ` · ${time}` : ''}${s.branchName ? ` · ⎇ ${s.branchName}` : ''} `;
+      }
     } else {
       tx = sc.text(tx, y, ` ${number} `, isFocused ? S.key : S.dim);
       title = ` Đăng nhập: ${item.record.name} `;
@@ -337,6 +359,11 @@ export class TerminalUI {
     }
     if (pane.scroll) sc.text(x + 2, y + h - 1, ` ↑ đang xem lại ${pane.scroll} dòng · gõ phím bất kỳ để về cuối `, S.warn);
     else if (item.kind === 'session' && pane.runId && !this.isLive(item) && h > 2) sc.text(x + 2, y + h - 1, ' đã dừng · Ctrl+B s để chạy lại ', S.dim);
+    else if (item.kind === 'session' && h > 2 && item.record.workflow?.detail && phaseOf(item.record)) {
+      // What the agent is running, or the command waiting for approval, on the bottom border.
+      const phase = phaseOf(item.record);
+      sc.text(x + 2, y + h - 1, truncate(` ${PHASE[phase][0]} ${item.record.workflow.detail} `, w - 4), PHASE[phase][2]);
+    }
   }
 
   syncSize(item, pane, cols, rows) {
@@ -351,7 +378,8 @@ export class TerminalUI {
 
   drawOverlay() {
     const sc = this.screen;
-    const { title, lines } = this.overlay;
+    const { title } = this.overlay;
+    const lines = this.overlay.build?.() ?? this.overlay.lines;
     const width = Math.min(sc.cols - 4, Math.max(textWidth(title) + 6, ...lines.map(l => textWidth(l) + 4)));
     const height = Math.min(sc.rows - 3, lines.length + 2);
     const x = Math.floor((sc.cols - width) / 2);
@@ -482,11 +510,40 @@ export class TerminalUI {
       case 'a': this.archive(focus); break;
       case 'b': this.broadcast(focus); break;
       case 'w': this.openWeb(); break;
+      case 't': this.workflowBoard(); break;
       case 'q': this.quit(); break;
       default:
         if (/^[1-9]$/.test(key)) this.focusIndex(Number(key));
         else this.say(`Ctrl+B ${JSON.stringify(key).slice(1, -1)} chưa có lệnh. Ctrl+B ? để xem danh sách.`, 'warn');
     }
+  }
+
+  /** Live board of every running (or recently tracked) session: phase, current action, last steps. */
+  workflowBoard() {
+    this.overlay = {
+      title: 'Workflow · nhấn phím bất kỳ để đóng',
+      build: () => {
+        const sessions = this.state.sessions.filter(s => !s.archived && (ACTIVE.has(s.state) || s.workflow))
+          .sort((a, b) => Number(ACTIVE.has(b.state)) - Number(ACTIVE.has(a.state)));
+        if (!sessions.length) return ['Chưa có phiên nào đang chạy.'];
+        const lines = [];
+        for (const s of sessions) {
+          const phase = phaseOf(s) ?? 'ended';
+          const wf = s.workflow;
+          const [icon, label] = PHASE[phase];
+          lines.push(`${icon} ${this.sessionName(s)}`);
+          lines.push(`   ${label}${wf?.since && phase !== 'ended' ? ` · ${since(wf.since)}` : ''}${wf?.detail ? ` · ${wf.detail}` : ''}`);
+          if (wf) {
+            const added = wf.files.reduce((n, f) => n + f.added, 0);
+            const removed = wf.files.reduce((n, f) => n + f.removed, 0);
+            lines.push(`   ${wf.steps.filter(x => x.kind === 'run').length} lệnh · ${wf.files.length} file +${added} −${removed} · ${wf.approvals} lần duyệt`);
+            for (const step of wf.steps.slice(-3).reverse()) lines.push(`     ${STEP_ICON[step.kind] ?? '•'} ${step.text}`);
+          }
+          lines.push('');
+        }
+        return lines.slice(0, -1);
+      },
+    };
   }
 
   help() {
@@ -503,6 +560,7 @@ export class TerminalUI {
         'z        Phóng to / thu nhỏ ô đang chọn',
         'PgUp PgDn hoặc [ ]   Cuộn lại lịch sử ô đang chọn',
         'f        Chỉ hiện phiên đang chạy / hiện tất cả',
+        't        Workflow: mỗi agent đang làm gì, chờ duyệt gì, các bước gần nhất',
         'w        Mở dashboard web trong trình duyệt',
         'Ctrl+B   Gửi Ctrl+B vào ô đang chọn',
         'q        Thoát',
@@ -649,7 +707,7 @@ export class TerminalUI {
   }
 
   async broadcast(item) {
-    const running = this.state.sessions.filter(s => s.state === 'running' && s.runId);
+    const running = this.state.sessions.filter(s => INPUT.has(s.state) && s.runId);
     const taskId = item?.kind === 'session' ? item.record.taskId : null;
     const targets = taskId ? running.filter(s => s.taskId === taskId) : running;
     if (!targets.length) { this.say('Không có phiên nào đang chạy để nhận.', 'warn'); return; }

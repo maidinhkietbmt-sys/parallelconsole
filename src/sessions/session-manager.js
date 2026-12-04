@@ -5,6 +5,7 @@ import { spawn as ptySpawn } from 'node-pty';
 import { getProvider } from '../providers/index.js';
 import { canPassArgs, ensureSpawnHelper, ProviderError, spawnSpec } from '../providers/exec.js';
 import { ACTIVE, INPUT_STATES, transition } from './state-machine.js';
+import { exitText, SessionWorkflow } from './workflow.js';
 
 const now = () => new Date().toISOString();
 const clampSize = (v, fallback, max) => (Number.isInteger(v) ? Math.min(max, Math.max(2, v)) : fallback);
@@ -34,6 +35,7 @@ export class SessionManager {
         session.state = session.state === 'queued' ? 'draft' : 'stopped';
         session.endedAt ??= now();
         session.note = 'Interrupted by dashboard restart';
+        if (session.workflow && session.workflow.phase !== 'ended') Object.assign(session.workflow, { phase: 'ended', detail: null, since: session.endedAt });
       }
     }
     if (store.exists) store.save();
@@ -127,6 +129,11 @@ export class SessionManager {
     }
     rt.terminal = terminal;
     rt.pid = terminal.pid;
+    rt.workflow = new SessionWorkflow({
+      cols: clampSize(cols, 100, 500), rows: clampSize(rows, 30, 200), previous: session.workflow,
+      onChange: (workflow, { phaseChanged }) => this.workflowChanged(session.id, rt, workflow, phaseChanged),
+    });
+    session.workflow = rt.workflow.workflow;
     this.runtime.set(session.id, rt);
     this.setState(session, 'running', { historyPath });
     if (promptNote) this.pushOutput(session.id, rt, `\x1b[33m[parallel-ai-console] ${promptNote}\x1b[0m\r\n`);
@@ -140,6 +147,7 @@ export class SessionManager {
       const current = this.store.get('sessions', session.id);
       if (!current) return;
       const to = current.state === 'stopping' ? 'stopped' : exitCode === 0 && !signal ? 'exited' : 'failed';
+      current.workflow = rt.workflow.end(exitText(exitCode, to === 'stopped'));
       this.setState(current, to, { exitCode, endedAt: now() });
     });
     return { runId: rt.runId };
@@ -148,6 +156,7 @@ export class SessionManager {
   pushOutput(sessionId, rt, data) {
     rt.history = (rt.history + data).slice(-this.config.historyLimit);
     this.writeLog(rt, data);
+    rt.workflow?.feed(data);
     this.emit('session.output', { sessionId, runId: rt.runId, data });
   }
 
@@ -177,7 +186,25 @@ export class SessionManager {
 
   resize(sessionId, runId, cols, rows) {
     const rt = this.runtime.get(sessionId);
-    if (rt && rt.runId === runId) { try { rt.terminal.resize(cols, rows); } catch { /* exited */ } }
+    if (rt && rt.runId === runId) { try { rt.terminal.resize(cols, rows); } catch { /* exited */ } rt.workflow?.resize(cols, rows); }
+  }
+
+  /**
+   * The agent's screen shows a new phase or step. An approval prompt moves the session to
+   * waiting_input (and back), so every client sees "waiting for you" without reading the terminal.
+   */
+  workflowChanged(sessionId, rt, workflow, phaseChanged) {
+    const session = this.store.get('sessions', sessionId);
+    if (!session || this.runtime.get(sessionId) !== rt) return;
+    session.workflow = workflow;
+    const want = workflow.phase === 'approval' ? 'waiting_input' : 'running';
+    if (phaseChanged && INPUT_STATES.has(session.state) && session.state !== want) {
+      this.setState(session, want);
+      this.onWorkflowPhase?.(session, workflow);
+      return;
+    }
+    if (phaseChanged) this.store.save();
+    this.emit('session.updated', { session: this.publicSession(session) });
   }
 
   replay() {
